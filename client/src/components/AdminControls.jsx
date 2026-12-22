@@ -44,12 +44,22 @@ export function AdminControls({ match, token, onUpdated }) {
           onClick={() =>
             trigger(
               { action: match?.simulatorRunning ? 'stop' : 'start' },
-              match?.simulatorRunning ? 'Auto-simulator paused' : 'Auto-simulator started'
+              match?.simulatorRunning
+                ? 'Auto-simulator paused'
+                : match?.status === 'completed'
+                ? 'Started a brand new match!'
+                : 'Auto-simulator started'
             )
           }
         >
           {match?.simulatorRunning ? <Pause size={14} /> : <Play size={14} />}
-          <span>{match?.simulatorRunning ? 'Pause Loop' : 'Start Loop'}</span>
+          <span>
+            {match?.simulatorRunning
+              ? 'Pause Loop'
+              : match?.status === 'completed'
+              ? 'Start New Match'
+              : 'Start Loop'}
+          </span>
         </button>
 
         <button

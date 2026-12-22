@@ -68,10 +68,10 @@ npm run test:realtime
 ## Architecture & Walkthrough Notes
 
 1. **How a reconnecting fan gets missed balls without gaps or duplicates**:
-   In `server/src/realtime/wsHub.js`, the socket joins the match room immediately (`ready = false`) *before* querying MongoDB for `Ball.find({ matchId, seq: { $gt: since } }).sort({ seq: 1 })`. Any live balls emitted while MongoDB is being queried are buffered in memory on `clientState.buffer`. Once the DB replay completes, the buffer drains any event with `seq > lastSentSeq`, and then `ready = true` switches to direct live delivery.
+   In `server/src/realtime/wsHub.js`, the socket joins the match room immediately (`ready = false`) *before* querying MongoDB (`MatchBalls.getBallsSince(matchId, since)`) for `seq > since`. Any live balls emitted while MongoDB is being queried are buffered in memory on `clientState.buffer`. Once the DB replay completes, the buffer drains any event with `seq > lastSentSeq`, and then `ready = true` switches to direct live delivery.
 
 2. **How we stop the AI from inventing stats**:
-   In `server/src/services/aiService.js`, `buildMatchFacts(match, balls)` computes exact totals, batter/bowler aggregates, and overs directly from stored MongoDB `Ball` documents. Unanswerable topics (weather, salaries, future winners, external trivia) are blocked upfront by guardrails, and the LLM prompt strictly restricts responses to `MATCH_DATA` JSON with explicit refusal instructions.
+   In `server/src/services/aiService.js`, `buildMatchFacts(match, balls)` computes exact totals, batter/bowler aggregates, and overs directly from stored MongoDB `MatchBalls` records. Unanswerable topics (weather, salaries, future winners, external trivia) are blocked upfront by guardrails, and the LLM prompt strictly restricts responses to `MATCH_DATA` JSON with explicit refusal instructions.
 
 3. **What breaks first at 100,000 fans (and how to scale)**:
    - *First bottleneck*: A single Node.js WebSocket process saturates CPU/memory/FD limits (`ulimit` + JSON serialization `100k * payload` per ball) and MongoDB read queries if 100k reconnecting clients hit `Ball.find` simultaneously after a blip.

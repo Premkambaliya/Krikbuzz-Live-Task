@@ -10,6 +10,7 @@ export function useMatchSocket({
   onPredictionScored,
   onInningsSummary,
   onMatchReset,
+  onMatchCompleted,
 }) {
   const [status, setStatus] = useState('connecting'); // connecting | live | reconnecting | offline
   const [instanceId, setInstanceId] = useState('');
@@ -21,6 +22,7 @@ export function useMatchSocket({
     onPredictionScored,
     onInningsSummary,
     onMatchReset,
+    onMatchCompleted,
   });
 
   useEffect(() => {
@@ -31,8 +33,17 @@ export function useMatchSocket({
       onPredictionScored,
       onInningsSummary,
       onMatchReset,
+      onMatchCompleted,
     };
-  }, [onBall, onCommentary, onChat, onPredictionScored, onInningsSummary, onMatchReset]);
+  }, [
+    onBall,
+    onCommentary,
+    onChat,
+    onPredictionScored,
+    onInningsSummary,
+    onMatchReset,
+    onMatchCompleted,
+  ]);
 
   useEffect(() => {
     lastSeqRef.current = initialSeq;
@@ -87,6 +98,8 @@ export function useMatchSocket({
             callbacksRef.current.onInningsSummary?.(msg);
           } else if (msg.type === 'match_reset') {
             callbacksRef.current.onMatchReset?.(msg);
+          } else if (msg.type === 'match_completed') {
+            callbacksRef.current.onMatchCompleted?.(msg);
           }
         } catch {
           // Ignore malformed frame

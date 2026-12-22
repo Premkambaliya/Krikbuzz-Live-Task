@@ -188,4 +188,74 @@ test('Full API contract: auth, roles, live balls, predictions, chat moderation &
   });
   assert.equal(askWeather.status, 200);
   assert.equal(askWeather.data.refused, true);
+
+  // 8. Match completion stops simulator and admin 'start' resets matchballs for a fresh match
+  const customMatch = await req(baseUrl, '/api/matches', {
+    method: 'POST',
+    token: adminToken,
+    body: { id: 'one-over-test', title: 'Quick 1-Over Match', oversPerInnings: 1, simulatorRunning: true },
+  });
+  assert.equal(customMatch.status, 201);
+
+  // Complete innings 1 (6 balls of 1 run) + verify G2 3-highlight innings summary
+  for (let i = 0; i < 6; i += 1) {
+    await req(baseUrl, '/api/matches/one-over-test/simulate', {
+      method: 'POST',
+      token: adminToken,
+      body: { batterRuns: 1 },
+    });
+  }
+  await new Promise((r) => setTimeout(r, 150));
+  const afterInn1 = await req(baseUrl, '/api/matches/one-over-test');
+  assert.equal(afterInn1.data.match.innings[0].summary.generated, true);
+  assert.equal(afterInn1.data.match.innings[0].summary.highlights.length, 3);
+
+  // Complete innings 2 (6 balls of 0 runs)
+  let lastStep;
+  for (let i = 0; i < 6; i += 1) {
+    lastStep = await req(baseUrl, '/api/matches/one-over-test/simulate', {
+      method: 'POST',
+      token: adminToken,
+      body: { batterRuns: 0 },
+    });
+  }
+  assert.equal(lastStep.data.match.status, 'completed');
+  assert.equal(lastStep.data.match.simulatorRunning, false);
+
+  const { MatchBalls } = await import('../src/models/MatchBalls.js');
+
+  const restartRes = await req(baseUrl, '/api/matches/one-over-test/simulate', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'start' },
+  });
+  assert.equal(restartRes.status, 200);
+  assert.equal(restartRes.data.match.status, 'live');
+  assert.equal(restartRes.data.match.edition, 2);
+  assert.equal(restartRes.data.match.simulatorRunning, true);
+
+  // Bowl 1 ball in the new edition 2 match
+  const newEdBall = await req(baseUrl, '/api/matches/one-over-test/simulate', {
+    method: 'POST',
+    token: adminToken,
+    body: { batterRuns: 4 },
+  });
+  assert.equal(newEdBall.status, 201);
+  assert.equal(newEdBall.data.ball.edition, 2);
+  assert.equal(newEdBall.data.ball.seq, 13);
+
+  // Verify BOTH old (edition 1) and new (edition 2) MatchBalls docs are preserved separately
+  const mbDocs = await MatchBalls.find({ matchId: 'one-over-test' }).sort({ edition: 1 }).lean();
+  assert.equal(mbDocs.length, 2);
+  assert.equal(mbDocs[0].edition, 1);
+  assert.equal(mbDocs[0].status, 'completed');
+  assert.equal(mbDocs[0].balls.length, 12);
+  assert.equal(mbDocs[1].edition, 2);
+  assert.equal(mbDocs[1].status, 'live');
+  assert.equal(mbDocs[1].balls.length, 1);
+
+  // Verify archived match record is also accessible in /api/matches & /balls
+  const archivedBalls = await req(baseUrl, '/api/matches/one-over-test-ed-1/balls?since=0');
+  assert.equal(archivedBalls.status, 200);
+  assert.equal(archivedBalls.data.balls.length, 12);
 });

@@ -54,9 +54,9 @@ export default function App() {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
   const initialSeq = useMemo(() => {
-    if (balls.length === 0) return 0;
-    return Math.max(...balls.map((b) => b.seq || 0));
-  }, [balls]);
+    const maxBallSeq = balls.length > 0 ? Math.max(...balls.map((b) => b.seq || 0)) : 0;
+    return Math.max(match?.nextSeq || 0, maxBallSeq);
+  }, [balls, match?.nextSeq]);
 
   const loadMatchBundle = useCallback(
     async (targetMatchId, authToken) => {
@@ -170,6 +170,9 @@ export default function App() {
 
   const handleBall = useCallback(
     (ball) => {
+      if (match && ball.edition < match.edition) {
+        return;
+      }
       setBalls((prev) => {
         if (prev.some((b) => b.seq === ball.seq)) return prev;
         const next = [ball, ...prev.filter((b) => b.edition === ball.edition)].sort(
@@ -184,7 +187,7 @@ export default function App() {
 
       refreshMeta();
     },
-    [refreshMeta, triggerWicketNotification]
+    [match, refreshMeta, triggerWicketNotification]
   );
 
   const handleCommentary = useCallback(({ seq, commentary }) => {
@@ -228,6 +231,7 @@ export default function App() {
     onPredictionScored: refreshMeta,
     onInningsSummary: refreshMeta,
     onMatchReset: handleMatchReset,
+    onMatchCompleted: refreshMeta,
   });
 
   const handleToggleNotifications = async () => {

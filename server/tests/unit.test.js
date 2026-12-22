@@ -12,6 +12,7 @@ import {
   buildDeterministicBallCommentary,
   moderateChatMessage,
 } from '../src/services/aiService.js';
+import { computeSummaryFromBalls } from '../src/models/MatchBalls.js';
 
 test('scorecard overs and run rate calculations', () => {
   assert.equal(formatOvers(0), '0.0');
@@ -162,4 +163,26 @@ test('Ask the Match answers from stored balls and refuses unanswerable questions
   const weatherRes = await answerMatchQuestion(match, balls, 'What is the weather forecast today?');
   assert.equal(weatherRes.refused, true);
   assert.match(weatherRes.answer, /cannot answer/i);
+});
+
+test('MatchBalls summary computes run distribution across dots, runs, extras, and wickets', () => {
+  const summary = computeSummaryFromBalls([
+    { batterRuns: 0, extras: 0, totalRuns: 0, extraType: 'none', isWicket: false },
+    { batterRuns: 1, extras: 0, totalRuns: 1, extraType: 'none', isWicket: false },
+    { batterRuns: 4, extras: 0, totalRuns: 4, extraType: 'none', isWicket: false },
+    { batterRuns: 6, extras: 0, totalRuns: 6, extraType: 'none', isWicket: false },
+    { batterRuns: 0, extras: 1, totalRuns: 1, extraType: 'wide', isWicket: false },
+    { batterRuns: 0, extras: 0, totalRuns: 0, extraType: 'none', isWicket: true },
+  ]);
+  assert.equal(summary.totalBalls, 6);
+  assert.equal(summary.totalRuns, 12);
+  assert.equal(summary.totalWickets, 1);
+  assert.equal(summary.fours, 1);
+  assert.equal(summary.sixes, 1);
+  assert.equal(summary.runsBreakdown.dot, 1);
+  assert.equal(summary.runsBreakdown.one, 1);
+  assert.equal(summary.runsBreakdown.four, 1);
+  assert.equal(summary.runsBreakdown.six, 1);
+  assert.equal(summary.runsBreakdown.extra, 1);
+  assert.equal(summary.runsBreakdown.wicket, 1);
 });
