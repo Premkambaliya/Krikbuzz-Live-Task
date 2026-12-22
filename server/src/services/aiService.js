@@ -12,7 +12,7 @@ const ABUSIVE_PATTERNS = [
 
 function getActiveLLMConfig() {
   if (env.llmProvider === 'gemini' && env.geminiApiKey) {
-    return { provider: 'gemini', apiKey: env.geminiApiKey, model: env.llmModel || 'gemini-2.0-flash' };
+    return { provider: 'gemini', apiKey: env.geminiApiKey, model: env.llmModel || 'gemini-flash-lite-latest' };
   }
   if (env.llmProvider === 'groq' && env.groqApiKey) {
     return { provider: 'groq', apiKey: env.groqApiKey, model: env.llmModel || 'llama-3.1-8b-instant' };
@@ -25,7 +25,7 @@ function getActiveLLMConfig() {
   }
   // Auto-detect if LLM_PROVIDER wasn't explicitly set
   if (env.geminiApiKey) {
-    return { provider: 'gemini', apiKey: env.geminiApiKey, model: env.llmModel || 'gemini-2.0-flash' };
+    return { provider: 'gemini', apiKey: env.geminiApiKey, model: env.llmModel || 'gemini-flash-lite-latest' };
   }
   if (env.groqApiKey) {
     return { provider: 'groq', apiKey: env.groqApiKey, model: env.llmModel || 'llama-3.1-8b-instant' };
@@ -48,21 +48,27 @@ async function callLLM({ systemPrompt, userPrompt, temperature = 0.2, maxTokens 
 
   try {
     if (cfg.provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent?key=${cfg.apiKey}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: { temperature, maxOutputTokens: maxTokens },
-        }),
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      return text ? text.trim() : null;
+      const candidateModels = [...new Set([cfg.model, 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite-preview', 'gemini-flash-latest'])];
+      for (const modelName of candidateModels) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${cfg.apiKey}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { temperature, maxOutputTokens: maxTokens },
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) return text.trim();
+        }
+        if (![404, 429, 503].includes(res.status)) break;
+      }
+      return null;
     }
 
     const endpointMap = {
