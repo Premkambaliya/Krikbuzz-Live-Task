@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import { Match } from '../models/Match.js';
-import { Ball } from '../models/Ball.js';
+import { MatchBalls, computeSummaryFromBalls } from '../models/MatchBalls.js';
 import { Prediction } from '../models/Prediction.js';
 import { User } from '../models/User.js';
 import { env } from '../config/env.js';
@@ -119,7 +120,59 @@ export async function ensureAdminUser() {
   });
 }
 
+let legacyMigrated = false;
+
+export async function migrateLegacyBallsIfNeeded() {
+  if (legacyMigrated) return;
+  legacyMigrated = true;
+
+  const db = mongoose.connection?.db;
+  if (!db) return;
+
+  // Drop legacy unique index matchId_1 on matchballs if upgrading from single-doc-per-match
+  const mbCols = await db.listCollections({ name: 'matchballs' }).toArray();
+  if (mbCols.length > 0) {
+    const mbCol = db.collection('matchballs');
+    const indexes = await mbCol.indexes().catch(() => []);
+    const oldUnique = indexes.find(
+      (idx) => idx.name === 'matchId_1' && idx.unique === true
+    );
+    if (oldUnique) {
+      await mbCol.dropIndex('matchId_1').catch(() => {});
+      await MatchBalls.syncIndexes().catch(() => {});
+    }
+  }
+
+  const collections = await db.listCollections({ name: 'balls' }).toArray();
+  if (collections.length === 0) return;
+
+  const legacyCol = db.collection('balls');
+  const legacyCount = await legacyCol.countDocuments();
+  if (legacyCount > 0) {
+    const matchIds = await legacyCol.distinct('matchId');
+    for (const mId of matchIds) {
+      const exists = await MatchBalls.exists({ matchId: mId });
+      if (exists) continue;
+      const docs = await legacyCol.find({ matchId: mId }).sort({ seq: 1 }).toArray();
+      const recent = docs.slice(-500);
+      const latest = recent[recent.length - 1];
+      const latestEdition = latest?.edition || 1;
+      const editionBalls = recent.filter((b) => b.edition === latestEdition);
+      await MatchBalls.create({
+        matchId: mId,
+        edition: latestEdition,
+        latestSeq: latest?.seq || 0,
+        summary: computeSummaryFromBalls(editionBalls),
+        balls: recent.map(({ _id, ...rest }) => rest),
+      });
+    }
+    console.log(`[db] Migrated ${legacyCount} legacy ball docs into unified matchballs collection.`);
+  }
+  await legacyCol.drop().catch(() => {});
+}
+
 export async function ensureDemoMatch() {
+  await migrateLegacyBallsIfNeeded();
   let match = await Match.findById('demo');
   if (match) return match;
 
@@ -176,17 +229,55 @@ export async function createCustomMatch({
   });
 }
 
+async function archiveMatchEdition(match) {
+  const oldEdition = match.edition || 1;
+  const oldBallsDoc = await MatchBalls.findOne({ matchId: match._id, edition: oldEdition }).lean();
+  if (!oldBallsDoc || !oldBallsDoc.balls?.length) return;
+
+  await MatchBalls.markEditionCompleted(
+    match._id,
+    oldEdition,
+    match.result || 'Completed'
+  );
+  const archiveId = `${match._id}-ed-${oldEdition}`;
+  const alreadyArchived = await Match.exists({ _id: archiveId });
+  if (!alreadyArchived) {
+    await Match.create({
+      _id: archiveId,
+      title: `${match.title} (Match #${oldEdition})`,
+      venue: match.venue,
+      format: match.format,
+      oversPerInnings: match.oversPerInnings,
+      status: 'completed',
+      edition: oldEdition,
+      nextSeq: match.nextSeq,
+      currentInnings: match.currentInnings,
+      target: match.target,
+      result: match.result || 'Ended by admin',
+      simulatorRunning: false,
+      archiveOf: { matchId: match._id, edition: oldEdition },
+      teams: match.teams,
+      innings: match.innings,
+    });
+  }
+}
+
 export async function resetMatchForNewEdition(matchId, { preserveSeq = true } = {}) {
   return withMatchLock(matchId, async () => {
     const match = await Match.findById(matchId);
     if (!match) return null;
 
-    const nextEdition = (match.edition || 1) + 1;
+    const oldEdition = match.edition || 1;
+    const nextEdition = oldEdition + 1;
     const nextSeq = preserveSeq ? match.nextSeq : 0;
 
     if (!preserveSeq) {
-      await Ball.deleteMany({ matchId });
+      await MatchBalls.clearMatchBalls(matchId);
       await Prediction.deleteMany({ matchId });
+      await Match.deleteMany({ 'archiveOf.matchId': matchId });
+    } else {
+      await archiveMatchEdition(match);
+      await MatchBalls.startNewEdition(matchId, nextEdition, nextSeq);
     }
 
     match.edition = nextEdition;
@@ -232,13 +323,11 @@ export async function getPredictionWindow(match) {
     return { isOpen: false, innings: match.currentInnings, nextOver: null, lockedCurrentOver: true };
   }
 
-  const currentOverStarted = Boolean(
-    await Ball.exists({
-      matchId: match._id,
-      edition: match.edition,
-      innings: match.currentInnings,
-      over: currentOverNumber,
-    })
+  const currentOverStarted = await MatchBalls.hasOverStarted(
+    match._id,
+    match.edition,
+    match.currentInnings,
+    currentOverNumber
   );
 
   if (!currentOverStarted) {
@@ -305,7 +394,7 @@ export async function formatMatchView(match) {
 }
 
 async function scoreOverPredictions(matchId, edition, innings, over) {
-  const overBalls = await Ball.find({ matchId, edition, innings, over }).lean();
+  const overBalls = await MatchBalls.getEditionBalls(matchId, edition, { innings, over });
   const actualRuns = overBalls.reduce((sum, b) => sum + b.totalRuns, 0);
   const actualBucket = getBucketForRuns(actualRuns);
 
@@ -347,10 +436,7 @@ function generateAndBroadcastCommentaryAsync(ballDoc) {
   setImmediate(async () => {
     try {
       const commentary = await generateBallCommentary(ballDoc);
-      await Ball.updateOne(
-        { _id: ballDoc._id },
-        { $set: { commentary, commentaryStatus: 'ready' } }
-      );
+      await MatchBalls.updateCommentary(ballDoc.matchId, ballDoc.seq, commentary);
       await wsHub.broadcast(ballDoc.matchId, {
         type: 'commentary',
         matchId: ballDoc.matchId,
@@ -359,10 +445,7 @@ function generateAndBroadcastCommentaryAsync(ballDoc) {
       });
     } catch (err) {
       const fallback = buildDeterministicBallCommentary(ballDoc);
-      await Ball.updateOne(
-        { _id: ballDoc._id },
-        { $set: { commentary: fallback, commentaryStatus: 'ready' } }
-      ).catch(() => {});
+      await MatchBalls.updateCommentary(ballDoc.matchId, ballDoc.seq, fallback).catch(() => {});
     }
   });
 }
@@ -372,9 +455,9 @@ function generateAndBroadcastInningsSummaryAsync(matchId, edition, inningsNumber
     try {
       const match = await Match.findById(matchId);
       if (!match || match.edition !== edition) return;
-      const inningsBalls = await Ball.find({ matchId, edition, innings: inningsNumber })
-        .sort({ seq: 1 })
-        .lean();
+      const inningsBalls = await MatchBalls.getEditionBalls(matchId, edition, {
+        innings: inningsNumber,
+      });
       const highlights = await generateInningsSummary(match, inningsNumber, inningsBalls);
       const innIdx = match.innings.findIndex((i) => i.inningsNumber === inningsNumber);
       if (innIdx === -1) return;
@@ -414,7 +497,8 @@ export async function recordBall(matchId, input = {}, { autoLoopOnComplete = fal
 
     if (match.status === 'completed') {
       if (autoLoopOnComplete) {
-        // Loop forever for demo match while keeping seq strictly increasing
+        // Archive finished match & loop into a fresh edition while keeping seq strictly increasing
+        await archiveMatchEdition(match);
         match.edition = (match.edition || 1) + 1;
         match.status = 'live';
         match.currentInnings = 1;
@@ -425,6 +509,7 @@ export async function recordBall(matchId, input = {}, { autoLoopOnComplete = fal
           createInitialInnings(2, match.teams.away, match.teams.home),
         ];
         await match.save();
+        await MatchBalls.startNewEdition(matchId, match.edition, match.nextSeq);
         await wsHub.broadcast(matchId, {
           type: 'match_reset',
           matchId,
@@ -583,6 +668,7 @@ export async function recordBall(matchId, input = {}, { autoLoopOnComplete = fal
         match.status = 'live';
       } else {
         match.status = 'completed';
+        match.simulatorRunning = false;
         const inn1 = match.innings[0];
         if (inn.runs >= (match.target || inn1.runs + 1)) {
           const wicketsLeft = 10 - inn.wickets;
@@ -599,7 +685,7 @@ export async function recordBall(matchId, input = {}, { autoLoopOnComplete = fal
     match.nextSeq = (match.nextSeq || 0) + 1;
     const seq = match.nextSeq;
 
-    const ball = await Ball.create({
+    const ball = await MatchBalls.appendBall({
       matchId: match._id,
       edition: match.edition,
       seq,
@@ -640,6 +726,15 @@ export async function recordBall(matchId, input = {}, { autoLoopOnComplete = fal
     // Async 3-highlight AI innings summary when innings ends (G2)
     if (inningsEnded) {
       generateAndBroadcastInningsSummaryAsync(matchId, match.edition, inningsNumber);
+      if (match.status === 'completed') {
+        await MatchBalls.markEditionCompleted(matchId, match.edition, match.result);
+        await wsHub.broadcast(matchId, {
+          type: 'match_completed',
+          matchId,
+          edition: match.edition,
+          result: match.result,
+        });
+      }
     }
 
     return { ball, match: await formatMatchView(match) };

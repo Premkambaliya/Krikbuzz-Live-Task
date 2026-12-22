@@ -81,6 +81,10 @@ const matchSchema = new mongoose.Schema(
     target: { type: Number, default: null },
     result: { type: String, default: '' },
     simulatorRunning: { type: Boolean, default: true },
+    archiveOf: {
+      matchId: { type: String, default: null },
+      edition: { type: Number, default: null },
+    },
     teams: {
       home: { type: teamSchema, required: true },
       away: { type: teamSchema, required: true },

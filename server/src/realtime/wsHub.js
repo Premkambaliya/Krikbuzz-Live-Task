@@ -1,5 +1,5 @@
 import { WebSocketServer, WebSocket } from 'ws';
-import { Ball } from '../models/Ball.js';
+import { MatchBalls } from '../models/MatchBalls.js';
 import { pubsub } from './pubsub.js';
 import { env } from '../config/env.js';
 
@@ -129,9 +129,7 @@ class WsHub {
 
     // Replay missed balls from MongoDB in ascending seq order before flushing live buffer
     if (since !== null) {
-      const missedBalls = await Ball.find({ matchId, seq: { $gt: since } })
-        .sort({ seq: 1 })
-        .lean();
+      const missedBalls = await MatchBalls.getBallsSince(matchId, since);
 
       for (const ball of missedBalls) {
         if (ws.readyState !== WebSocket.OPEN) break;

@@ -76,7 +76,12 @@ class DemoSimulator {
       if (!match.simulatorRunning) return;
 
       if (match.status === 'completed') {
-        // Brief pause (2 ticks ~5s) so fans can view match result & summary before looping
+        if (!env.demoAutoLoop) {
+          // Stop simulator once match ends when DEMO_AUTO_LOOP=false; admin starts next match manually
+          await Match.updateOne({ _id: 'demo' }, { $set: { simulatorRunning: false } });
+          return;
+        }
+        // Brief pause (~5s) so fans can view match result & summary before archiving & starting next match
         if (this.cooldownTicks < 2) {
           this.cooldownTicks += 1;
           return;
@@ -85,7 +90,7 @@ class DemoSimulator {
       }
 
       const delivery = generateRealisticDelivery();
-      await recordBall('demo', delivery, { autoLoopOnComplete: true });
+      await recordBall('demo', delivery, { autoLoopOnComplete: env.demoAutoLoop });
     } finally {
       this.isTicking = false;
     }

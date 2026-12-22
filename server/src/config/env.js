@@ -21,6 +21,7 @@ export const env = {
   redisUrl: process.env.REDIS_URL || '',
   instanceId: process.env.INSTANCE_ID || `api-${process.pid}`,
   demoSimulatorEnabled: process.env.DEMO_SIMULATOR_ENABLED !== 'false',
+  demoAutoLoop: process.env.DEMO_AUTO_LOOP !== 'false',
   demoBallIntervalMs: Number(process.env.DEMO_BALL_INTERVAL_MS || 2500),
   demoOversPerInnings: Number(process.env.DEMO_OVERS_PER_INNINGS || 10),
   llmProvider: (process.env.LLM_PROVIDER || '').toLowerCase(),

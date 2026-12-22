@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { Match } from '../models/Match.js';
-import { Ball } from '../models/Ball.js';
+import { MatchBalls } from '../models/MatchBalls.js';
 import { Prediction } from '../models/Prediction.js';
 import { ChatMessage } from '../models/ChatMessage.js';
 import { optionalAuth, requireAdmin, requireAuth } from '../middleware/auth.js';
@@ -115,12 +115,9 @@ matchesRouter.get('/:id/balls', async (req, res, next) => {
       return res.status(400).json({ error: 'Query param "since" must be a non-negative integer' });
     }
 
-    const balls = await Ball.find({
-      matchId: req.params.id,
-      seq: { $gt: Math.floor(since) },
-    })
-      .sort({ seq: 1 })
-      .lean();
+    const targetMatchId = match.archiveOf?.matchId || req.params.id;
+    const targetEdition = match.archiveOf?.edition ?? null;
+    const balls = await MatchBalls.getBallsSince(targetMatchId, Math.floor(since), targetEdition);
 
     return res.json({ balls });
   } catch (err) {
@@ -187,12 +184,7 @@ matchesRouter.post('/:id/predictions', requireAuth, async (req, res, next) => {
         return res.status(409).json({ error: `Over ${over} has already finished` });
       }
       if (over === currentOver) {
-        const overStarted = await Ball.exists({
-          matchId: match._id,
-          edition: match.edition,
-          innings,
-          over,
-        });
+        const overStarted = await MatchBalls.hasOverStarted(match._id, match.edition, innings, over);
         if (overStarted) {
           return res
             .status(409)
@@ -362,9 +354,9 @@ matchesRouter.post('/:id/ask', optionalAuth, async (req, res, next) => {
       return res.status(400).json({ error: 'Question is required' });
     }
 
-    const balls = await Ball.find({ matchId: req.params.id, edition: match.edition })
-      .sort({ seq: 1 })
-      .lean();
+    const targetMatchId = match.archiveOf?.matchId || req.params.id;
+    const targetEdition = match.archiveOf?.edition ?? match.edition;
+    const balls = await MatchBalls.getEditionBalls(targetMatchId, targetEdition);
 
     const result = await answerMatchQuestion(match, balls, question);
     return res.json(result);
@@ -384,6 +376,9 @@ matchesRouter.post('/:id/simulate', requireAuth, requireAdmin, async (req, res, 
     const action = req.body?.action || 'step';
 
     if (action === 'start') {
+      if (match.status === 'completed') {
+        await resetMatchForNewEdition(matchId, { preserveSeq: true });
+      }
       await demoSimulator.setRunning(matchId, true);
       const updated = await Match.findById(matchId);
       return res.json({ status: 'started', match: await formatMatchView(updated) });
