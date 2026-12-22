@@ -160,6 +160,10 @@ test('Ask the Match answers from stored balls and refuses unanswerable questions
   assert.match(topScorerRes.answer, /Rohit Sharma/);
   assert.match(topScorerRes.answer, /10 runs/);
 
+  const extrasRes = await answerMatchQuestion(match, balls, 'How many extras so far?');
+  assert.equal(extrasRes.refused, false);
+  assert.match(extrasRes.answer, /extras total 0/i);
+
   const weatherRes = await answerMatchQuestion(match, balls, 'What is the weather forecast today?');
   assert.equal(weatherRes.refused, true);
   assert.match(weatherRes.answer, /cannot answer/i);

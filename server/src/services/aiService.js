@@ -425,15 +425,41 @@ function answerFromFactsDeterministic(facts, question) {
     };
   }
 
-  if (/(score|runs|wickets|overs|run\s*rate|target|chase|status|result)/.test(q)) {
+  if (/(extra|wide|no.?ball|leg.?bye|bye)/.test(q)) {
+    const inn = facts.currentInningsState;
+    const ex = inn?.extras || { wides: 0, noBalls: 0, byes: 0, legByes: 0 };
+    const totalEx = (ex.wides || 0) + (ex.noBalls || 0) + (ex.byes || 0) + (ex.legByes || 0);
+    return {
+      refused: false,
+      answer: `${inn?.battingTeam || 'Current innings'} extras total ${totalEx}: ${ex.wides || 0} wides, ${ex.noBalls || 0} no-balls, ${ex.byes || 0} byes, and ${ex.legByes || 0} leg-byes.`,
+    };
+  }
+
+  if (/(econom|best\s*bowler|bowled\s*best)/.test(q) && facts.bowlers.length > 0) {
+    const eco = [...facts.bowlers]
+      .filter((b) => b.legalBalls > 0)
+      .sort((a, b) => a.economy - b.economy || b.wickets - a.wickets)[0];
+    if (eco) {
+      return {
+        refused: false,
+        answer: `${eco.name} has the best economy rate at ${eco.economy} (${eco.runsConceded} runs in ${eco.overs} overs, ${eco.wickets} wicket${eco.wickets === 1 ? '' : 's'}).`,
+      };
+    }
+  }
+
+  if (/(score|runs|wickets|overs|run\s*rate|target|chase|status|result|balls\s*left|balls\s*remaining|needed)/.test(q)) {
     const inn = facts.currentInningsState;
     if (!inn) {
       return { refused: true, answer: 'Match innings data is not available yet.' };
     }
-    let msg = `${inn.battingTeam} is ${inn.runs}/${inn.wickets} in ${inn.overs} overs (run rate ${inn.runRate}).`;
+    const innParts = facts.innings
+      .filter((i) => i.legalBalls > 0 || i.runs > 0 || i.inningsNumber === facts.currentInnings)
+      .map((i) => `${i.battingTeam}: ${i.runs}/${i.wickets} (${i.overs} ov, RR ${i.runRate})`);
+    let msg = innParts.join(' | ');
     if (facts.target != null && inn.inningsNumber === 2) {
       const needed = Math.max(0, facts.target - inn.runs);
-      msg += ` Target is ${facts.target} (${needed} more runs needed).`;
+      const ballsLeft = Math.max(0, facts.oversPerInnings * 6 - inn.legalBalls);
+      msg += `. Target is ${facts.target} (${needed} more runs needed from ${ballsLeft} balls).`;
     }
     if (facts.result) {
       msg += ` Result: ${facts.result}.`;
@@ -448,6 +474,53 @@ function answerFromFactsDeterministic(facts, question) {
       refused: false,
       answer: `Currently at the crease for ${inn.battingTeam}: ${inn.striker} (striker) and ${inn.nonStriker} (non-striker), facing bowler ${inn.currentBowler}.`,
     };
+  }
+
+  if (/(most\s*six|highest\s*six|who\s*hit.*six)/.test(q)) {
+    const topSix = [...facts.batters].sort((a, b) => b.sixes - a.sixes || b.runs - a.runs)[0];
+    if (!topSix || topSix.sixes === 0) {
+      return { refused: false, answer: 'No sixes have been hit so far in this match.' };
+    }
+    return {
+      refused: false,
+      answer: `${topSix.name} has hit the most sixes (${topSix.sixes}) in Innings ${topSix.innings}, scoring ${topSix.runs} runs off ${topSix.balls} balls.`,
+    };
+  }
+
+  if (/(most\s*four|highest\s*four|who\s*hit.*four)/.test(q)) {
+    const topFour = [...facts.batters].sort((a, b) => b.fours - a.fours || b.runs - a.runs)[0];
+    if (!topFour || topFour.fours === 0) {
+      return { refused: false, answer: 'No fours have been hit so far in this match.' };
+    }
+    return {
+      refused: false,
+      answer: `${topFour.name} has hit the most fours (${topFour.fours}) in Innings ${topFour.innings}, scoring ${topFour.runs} runs off ${topFour.balls} balls.`,
+    };
+  }
+
+  if (/(who\s*(is|are|got)\s*out|dismiss|wickets?\s*fell|fall\s*of\s*wicket)/.test(q)) {
+    const outBatters = facts.batters.filter((b) => b.out);
+    if (outBatters.length === 0) {
+      return { refused: false, answer: 'No wickets have fallen yet in this match.' };
+    }
+    const list = outBatters.map((b) => `${b.name} (${b.runs} off ${b.balls})`).join(', ');
+    return {
+      refused: false,
+      answer: `Dismissed batters so far: ${list}.`,
+    };
+  }
+
+  if (/(strike\s*rate|fastest|quickest)/.test(q) && facts.batters.length > 0) {
+    const withBalls = facts.batters
+      .filter((b) => b.balls > 0)
+      .map((b) => ({ ...b, sr: Number(((b.runs * 100) / b.balls).toFixed(1)) }))
+      .sort((a, b) => b.sr - a.sr || b.runs - a.runs)[0];
+    if (withBalls) {
+      return {
+        refused: false,
+        answer: `${withBalls.name} has the highest strike rate at ${withBalls.sr} (${withBalls.runs} runs off ${withBalls.balls} balls).`,
+      };
+    }
   }
 
   if (/(four|six|boundar)/.test(q)) {
