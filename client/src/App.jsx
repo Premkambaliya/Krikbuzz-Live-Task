@@ -38,6 +38,8 @@ export default function App() {
   const [auth, setAuth] = useState(() => getSavedAuth());
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('feed');
+  const [desktopSideTab, setDesktopSideTab] = useState('predict'); // predict | chat | ask
+  const [scoreboardView, setScoreboardView] = useState('live'); // live | scorecard | chart
 
   const [matches, setMatches] = useState([]);
   const [matchId, setMatchId] = useState('demo');
@@ -51,7 +53,13 @@ export default function App() {
   const [error, setError] = useState('');
   const [offlineCachedAt, setOfflineCachedAt] = useState(null);
   const [wicketToast, setWicketToast] = useState(null);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(() => {
+    if (typeof Notification === 'undefined') return false;
+    return (
+      Notification.permission === 'granted' &&
+      localStorage.getItem('krikbuzz_wicket_alerts') !== 'off'
+    );
+  });
 
   const initialSeq = useMemo(() => {
     const maxBallSeq = balls.length > 0 ? Math.max(...balls.map((b) => b.seq || 0)) : 0;
@@ -236,6 +244,7 @@ export default function App() {
 
   const handleToggleNotifications = async () => {
     if (notificationsEnabled) {
+      localStorage.setItem('krikbuzz_wicket_alerts', 'off');
       setNotificationsEnabled(false);
       return;
     }
@@ -245,6 +254,7 @@ export default function App() {
     }
     const perm = await Notification.requestPermission();
     if (perm === 'granted') {
+      localStorage.setItem('krikbuzz_wicket_alerts', 'on');
       setNotificationsEnabled(true);
     } else {
       setError('Notification permission was declined.');
@@ -356,9 +366,11 @@ export default function App() {
           recentBalls={balls}
           loading={loading}
           offlineCachedAt={offlineCachedAt}
+          view={scoreboardView}
+          onViewChange={setScoreboardView}
         />
 
-        {auth.user?.role === 'admin' && match && (
+        {auth.user?.role === 'admin' && match && scoreboardView === 'live' && (
           <AdminControls
             match={match}
             token={auth.token}
@@ -366,63 +378,116 @@ export default function App() {
           />
         )}
 
-        <div className="desktop-grid">
-          <div className={`col-panel ${activeTab === 'feed' ? 'mobile-visible' : 'mobile-hidden'}`}>
-            <BallFeed balls={balls} loading={loading} />
-          </div>
+        {scoreboardView === 'scorecard' && (
+          <BallFeed balls={balls} loading={loading} collapsible defaultOpen={false} />
+        )}
 
-          <div
-            className={`col-panel ${activeTab === 'predict' ? 'mobile-visible' : 'mobile-hidden'}`}
-          >
-            <PredictionsPanel
-              match={match}
-              user={auth.user}
-              token={auth.token}
-              predictions={predictions}
-              leaderboard={leaderboard}
-              onPredictionSubmitted={(pred) => {
-                setPredictions((prev) => [pred, ...prev]);
-                refreshMeta();
-              }}
-              onRequireAuth={() => setAuthModalOpen(true)}
-            />
-          </div>
+        {scoreboardView === 'live' && (
+          <div className="desktop-grid">
+            <div className={`col-panel ${activeTab === 'feed' ? 'mobile-visible' : 'mobile-hidden'}`}>
+              <BallFeed balls={balls} loading={loading} />
+            </div>
 
-          <div className={`col-panel ${activeTab === 'chat' ? 'mobile-visible' : 'mobile-hidden'}`}>
-            <FanChat
-              matchId={matchId}
-              user={auth.user}
-              token={auth.token}
-              messages={chatMessages}
-              onRequireAuth={() => setAuthModalOpen(true)}
-            />
-          </div>
+            <div className="col-panel side-col">
+              <div className="desktop-side-tabs" role="tablist" aria-label="Interactive match tools">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={desktopSideTab === 'predict'}
+                  className={`side-tab-btn ${desktopSideTab === 'predict' ? 'active' : ''}`}
+                  onClick={() => setDesktopSideTab('predict')}
+                >
+                  <Target size={15} />
+                  <span>Predict & Board</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={desktopSideTab === 'chat'}
+                  className={`side-tab-btn ${desktopSideTab === 'chat' ? 'active' : ''}`}
+                  onClick={() => setDesktopSideTab('chat')}
+                >
+                  <MessageSquare size={15} />
+                  <span>Chat ({chatMessages.length})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={desktopSideTab === 'ask'}
+                  className={`side-tab-btn ${desktopSideTab === 'ask' ? 'active' : ''}`}
+                  onClick={() => setDesktopSideTab('ask')}
+                >
+                  <Bot size={15} />
+                  <span>Ask AI</span>
+                </button>
+              </div>
 
-          <div className={`col-panel ${activeTab === 'ask' ? 'mobile-visible' : 'mobile-hidden'}`}>
-            <AskMatch matchId={matchId} />
+              <div
+                className={`${activeTab === 'predict' ? 'mobile-visible' : 'mobile-hidden'} ${
+                  desktopSideTab === 'predict' ? 'desktop-visible' : 'desktop-hidden'
+                }`}
+              >
+                <PredictionsPanel
+                  match={match}
+                  user={auth.user}
+                  token={auth.token}
+                  predictions={predictions}
+                  leaderboard={leaderboard}
+                  onPredictionSubmitted={(pred) => {
+                    setPredictions((prev) => [pred, ...prev]);
+                    refreshMeta();
+                  }}
+                  onRequireAuth={() => setAuthModalOpen(true)}
+                />
+              </div>
+
+              <div
+                className={`${activeTab === 'chat' ? 'mobile-visible' : 'mobile-hidden'} ${
+                  desktopSideTab === 'chat' ? 'desktop-visible' : 'desktop-hidden'
+                }`}
+              >
+                <FanChat
+                  matchId={matchId}
+                  user={auth.user}
+                  token={auth.token}
+                  messages={chatMessages}
+                  onRequireAuth={() => setAuthModalOpen(true)}
+                />
+              </div>
+
+              <div
+                className={`${activeTab === 'ask' ? 'mobile-visible' : 'mobile-hidden'} ${
+                  desktopSideTab === 'ask' ? 'desktop-visible' : 'desktop-hidden'
+                }`}
+              >
+                <AskMatch matchId={matchId} />
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </main>
 
-      <nav className="mobile-nav" role="tablist" aria-label="Match sections">
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`mobile-nav-btn ${active ? 'active' : ''}`}
-              onClick={() => setActiveTab(tab.id)}
-            >
-              <Icon size={18} />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {scoreboardView === 'live' && (
+        <nav className="mobile-nav" role="tablist" aria-label="Match sections">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`mobile-nav-btn ${active ? 'active' : ''}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                <Icon size={18} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       <AuthModal
         isOpen={authModalOpen}

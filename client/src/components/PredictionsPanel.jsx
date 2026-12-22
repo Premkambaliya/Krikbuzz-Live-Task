@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Award, Lock, Target, Trophy } from 'lucide-react';
+import { Award, Lock, Medal, Target, Trophy } from 'lucide-react';
 import { apiRequest } from '../utils/api.js';
 
 const BUCKETS = [
-  { id: '0-5', label: '0–5 runs', desc: 'Quiet over / wicket' },
-  { id: '6-10', label: '6–10 runs', desc: 'Balanced over' },
-  { id: '11+', label: '11+ runs', desc: 'Big hitting over' },
+  { id: '0-5', label: '0–5 runs', desc: 'Tight / wicket over' },
+  { id: '6-10', label: '6–10 runs', desc: 'Steady scoring' },
+  { id: '11+', label: '11+ runs', desc: 'Power hitting' },
 ];
 
 export function PredictionsPanel({
@@ -51,7 +51,7 @@ export function PredictionsPanel({
         },
       });
       setSuccessMsg(
-        `Locked in "${selectedBucket}" for Innings ${targetInnings}, Over ${targetOver}!`
+        `Locked "${selectedBucket}" for Innings ${targetInnings}, Over ${targetOver}!`
       );
       onPredictionSubmitted(res.prediction);
     } catch (err) {
@@ -61,6 +61,8 @@ export function PredictionsPanel({
     }
   };
 
+  const topThree = leaderboard.slice(0, 3);
+
   return (
     <div className="stack-col">
       <section className="card panel" aria-label="Next over predictions">
@@ -69,7 +71,7 @@ export function PredictionsPanel({
             <Target size={16} className="icon-accent" />
             <h2>Predict Next Over</h2>
           </div>
-          <span className="count-chip">10 pts exact · 3 pts adjacent</span>
+          <span className="count-chip">10 pts exact · 3 pts near</span>
         </div>
 
         {!windowInfo?.isOpen || !targetOver ? (
@@ -80,8 +82,8 @@ export function PredictionsPanel({
         ) : (
           <div className="predict-box">
             <div className="predict-target-row">
-              <span>
-                Predicting <strong>Innings {targetInnings} · Over {targetOver}</strong>
+              <span className="predict-over-badge">
+                Open: Innings {targetInnings} · Over {targetOver}
               </span>
               {windowInfo.lockedCurrentOver && (
                 <span className="lock-chip">
@@ -92,9 +94,9 @@ export function PredictionsPanel({
 
             {existingPrediction ? (
               <div className="alert success" role="status">
-                You predicted <strong>{existingPrediction.bucket}</strong> for Innings{' '}
-                {existingPrediction.innings}, Over {existingPrediction.over}. Waiting for over to
-                finish!
+                Locked <strong>{existingPrediction.bucket}</strong> for Innings{' '}
+                {existingPrediction.innings}, Over {existingPrediction.over}. Scoring triggers when
+                the over ends!
               </div>
             ) : (
               <>
@@ -144,7 +146,7 @@ export function PredictionsPanel({
 
         {predictions.length > 0 && (
           <div className="my-preds">
-            <h3>Your Predictions</h3>
+            <h3>Your Picks</h3>
             <ul className="pred-history">
               {predictions.slice(0, 6).map((p) => (
                 <li key={`${p.innings}-${p.over}`} className="pred-row">
@@ -153,7 +155,7 @@ export function PredictionsPanel({
                   </span>
                   {p.status === 'scored' ? (
                     <span className={`pts-badge pts-${p.pointsAwarded}`}>
-                      +{p.pointsAwarded} pts (Actual: {p.actualRuns} [{p.actualBucket}])
+                      +{p.pointsAwarded} pts ({p.actualRuns} runs)
                     </span>
                   ) : (
                     <span className="pts-badge pending">Pending</span>
@@ -177,38 +179,52 @@ export function PredictionsPanel({
         {leaderboard.length === 0 ? (
           <div className="empty-state">
             <Award size={18} />
-            <p>No predictions scored or placed yet. Be the first on the board!</p>
+            <p>No predictions placed yet. Lock a prediction to top the board!</p>
           </div>
         ) : (
-          <div className="table-wrap">
-            <table className="leaderboard-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Fan</th>
-                  <th>Exact</th>
-                  <th>Near</th>
-                  <th>Pts</th>
-                </tr>
-              </thead>
-              <tbody>
-                {leaderboard.map((row) => (
-                  <tr
-                    key={row.userId}
-                    className={user?.id === row.userId ? 'highlight-row' : ''}
-                  >
-                    <td>{row.rank}</td>
-                    <td>{row.userName}</td>
-                    <td>{row.exactHits}</td>
-                    <td>{row.adjacentHits}</td>
-                    <td>
-                      <strong>{row.points}</strong>
-                    </td>
+          <>
+            <div className="podium-grid">
+              {topThree.map((row) => (
+                <div key={row.userId} className={`podium-card rank-${row.rank}`}>
+                  <div className="podium-rank">
+                    <Medal size={14} /> #{row.rank}
+                  </div>
+                  <div className="podium-name">{row.userName}</div>
+                  <div className="podium-pts tabular">{row.points} pts</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="table-wrap">
+              <table className="leaderboard-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Fan</th>
+                    <th>Exact</th>
+                    <th>Near</th>
+                    <th>Pts</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {leaderboard.map((row) => (
+                    <tr
+                      key={row.userId}
+                      className={user?.id === row.userId ? 'highlight-row' : ''}
+                    >
+                      <td className="tabular">{row.rank}</td>
+                      <td>{row.userName}</td>
+                      <td className="tabular">{row.exactHits}</td>
+                      <td className="tabular">{row.adjacentHits}</td>
+                      <td className="tabular">
+                        <strong>{row.points}</strong>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

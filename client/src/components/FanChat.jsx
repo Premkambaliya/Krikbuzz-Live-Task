@@ -2,6 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MessageSquare, Send, ShieldAlert } from 'lucide-react';
 import { apiRequest } from '../utils/api.js';
 
+const QUICK_CHEERS = [
+  '🔥 What a shot!',
+  '💥 SIXER!',
+  '🎯 Wicket coming!',
+  '👏 Come on team!',
+];
+
 export function FanChat({ matchId, user, token, messages, onRequireAuth }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -14,13 +21,12 @@ export function FanChat({ matchId, user, token, messages, onRequireAuth }) {
     }
   }, [messages.length]);
 
-  const handleSend = async (e) => {
-    e.preventDefault();
+  const sendText = async (msgText) => {
     if (!token || !user) {
       onRequireAuth();
       return;
     }
-    const trimmed = text.trim();
+    const trimmed = String(msgText || '').trim();
     if (!trimmed) return;
 
     setError('');
@@ -31,7 +37,7 @@ export function FanChat({ matchId, user, token, messages, onRequireAuth }) {
         token,
         body: { text: trimmed },
       });
-      setText('');
+      if (msgText === text) setText('');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -52,7 +58,7 @@ export function FanChat({ matchId, user, token, messages, onRequireAuth }) {
       <div ref={listRef} className="chat-messages" aria-live="polite">
         {messages.length === 0 ? (
           <div className="empty-state">
-            <p>No messages yet. Cheer on your team!</p>
+            <p>No messages yet. Tap a cheer below or send a message!</p>
           </div>
         ) : (
           messages.map((m) => (
@@ -65,14 +71,33 @@ export function FanChat({ matchId, user, token, messages, onRequireAuth }) {
                   {m.userName}
                   {m.userRole === 'admin' && <span className="role-pill">ADMIN</span>}
                 </span>
-                <span className="chat-time">
-                  {m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                <span className="chat-time tabular">
+                  {m.createdAt
+                    ? new Date(m.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : ''}
                 </span>
               </div>
               <p className="chat-text">{m.text}</p>
             </div>
           ))
         )}
+      </div>
+
+      <div className="chip-row" aria-label="Quick reactions">
+        {QUICK_CHEERS.map((cheer) => (
+          <button
+            key={cheer}
+            type="button"
+            className="quick-chip"
+            disabled={sending}
+            onClick={() => sendText(cheer)}
+          >
+            {cheer}
+          </button>
+        ))}
       </div>
 
       {error && (
@@ -82,7 +107,13 @@ export function FanChat({ matchId, user, token, messages, onRequireAuth }) {
         </div>
       )}
 
-      <form onSubmit={handleSend} className="chat-form">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          sendText(text);
+        }}
+        className="chat-form"
+      >
         <input
           type="text"
           maxLength={400}
