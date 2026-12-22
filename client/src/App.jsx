@@ -1,0 +1,430 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Bell,
+  BellOff,
+  Bot,
+  LogIn,
+  LogOut,
+  MessageSquare,
+  Radio,
+  Target,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import {
+  apiRequest,
+  getSavedAuth,
+  loadOfflineMatchSnapshot,
+  saveAuth,
+  saveOfflineMatchSnapshot,
+} from './utils/api.js';
+import { useMatchSocket } from './hooks/useMatchSocket.js';
+import { Scoreboard } from './components/Scoreboard.jsx';
+import { BallFeed } from './components/BallFeed.jsx';
+import { PredictionsPanel } from './components/PredictionsPanel.jsx';
+import { FanChat } from './components/FanChat.jsx';
+import { AskMatch } from './components/AskMatch.jsx';
+import { AdminControls } from './components/AdminControls.jsx';
+import { AuthModal } from './components/AuthModal.jsx';
+
+const TABS = [
+  { id: 'feed', label: 'Feed', icon: Radio },
+  { id: 'predict', label: 'Predict', icon: Target },
+  { id: 'chat', label: 'Chat', icon: MessageSquare },
+  { id: 'ask', label: 'Ask AI', icon: Bot },
+];
+
+export default function App() {
+  const [auth, setAuth] = useState(() => getSavedAuth());
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState('feed');
+
+  const [matches, setMatches] = useState([]);
+  const [matchId, setMatchId] = useState('demo');
+  const [match, setMatch] = useState(null);
+  const [balls, setBalls] = useState([]); // newest first
+  const [chatMessages, setChatMessages] = useState([]);
+  const [predictions, setPredictions] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [offlineCachedAt, setOfflineCachedAt] = useState(null);
+  const [wicketToast, setWicketToast] = useState(null);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+
+  const initialSeq = useMemo(() => {
+    if (balls.length === 0) return 0;
+    return Math.max(...balls.map((b) => b.seq || 0));
+  }, [balls]);
+
+  const loadMatchBundle = useCallback(
+    async (targetMatchId, authToken) => {
+      setLoading(true);
+      setError('');
+      try {
+        const [matchesRes, matchRes, ballsRes, lbRes, chatRes] = await Promise.all([
+          apiRequest('/api/matches'),
+          apiRequest(`/api/matches/${targetMatchId}`),
+          apiRequest(`/api/matches/${targetMatchId}/balls?since=0`),
+          apiRequest(`/api/matches/${targetMatchId}/leaderboard`),
+          apiRequest(`/api/matches/${targetMatchId}/chat`),
+        ]);
+
+        const fetchedMatch = matchRes.match;
+        const currentEditionBalls = (ballsRes.balls || [])
+          .filter((b) => b.edition === fetchedMatch.edition)
+          .sort((a, b) => b.seq - a.seq);
+
+        setMatches(matchesRes.matches || [fetchedMatch]);
+        setMatch(fetchedMatch);
+        setBalls(currentEditionBalls);
+        setLeaderboard(lbRes.leaderboard || []);
+        setChatMessages(chatRes.messages || []);
+        setOfflineCachedAt(null);
+
+        saveOfflineMatchSnapshot(targetMatchId, {
+          match: fetchedMatch,
+          balls: currentEditionBalls.slice(0, 30),
+          leaderboard: lbRes.leaderboard || [],
+        });
+
+        if (authToken) {
+          const predRes = await apiRequest(`/api/matches/${targetMatchId}/predictions`, {
+            token: authToken,
+          });
+          setPredictions(predRes.predictions || []);
+        } else {
+          setPredictions([]);
+        }
+      } catch (err) {
+        const cached = loadOfflineMatchSnapshot(targetMatchId);
+        if (cached) {
+          setMatch(cached.match);
+          setBalls(cached.balls || []);
+          setLeaderboard(cached.leaderboard || []);
+          setOfflineCachedAt(cached.cachedAt);
+        } else {
+          setError(err.message || 'Failed to load match data');
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    loadMatchBundle(matchId, auth.token);
+  }, [matchId, auth.token, loadMatchBundle]);
+
+  const refreshMeta = useCallback(async () => {
+    try {
+      const [matchRes, lbRes] = await Promise.all([
+        apiRequest(`/api/matches/${matchId}`),
+        apiRequest(`/api/matches/${matchId}/leaderboard`),
+      ]);
+      setMatch(matchRes.match);
+      setLeaderboard(lbRes.leaderboard || []);
+      if (auth.token) {
+        const predRes = await apiRequest(`/api/matches/${matchId}/predictions`, {
+          token: auth.token,
+        });
+        setPredictions(predRes.predictions || []);
+      }
+    } catch {
+      // Ignore transient refresh failures
+    }
+  }, [matchId, auth.token]);
+
+  const triggerWicketNotification = useCallback(
+    async (ball) => {
+      setWicketToast(
+        `WICKET! ${ball.dismissedBatter || ball.batter} (${ball.wicketType}) — ${ball.bowler}`
+      );
+      setTimeout(() => setWicketToast(null), 5000);
+
+      if (!notificationsEnabled || typeof Notification === 'undefined') return;
+      if (Notification.permission !== 'granted') return;
+
+      const title = `WICKET! ${ball.scorecardSnapshot?.battingTeam || ''} ${
+        ball.scorecardSnapshot?.runs ?? ''
+      }/${ball.scorecardSnapshot?.wickets ?? ''}`;
+      const body = `${ball.dismissedBatter || ball.batter} out (${ball.wicketType}) off ${
+        ball.bowler
+      } (${ball.overLabel})`;
+
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration();
+        if (reg) {
+          await reg.showNotification(title, { body, icon: '/icon.svg', tag: `w-${ball.seq}` });
+        } else {
+          new Notification(title, { body, icon: '/icon.svg' });
+        }
+      } catch {
+        // Ignore notification errors
+      }
+    },
+    [notificationsEnabled]
+  );
+
+  const handleBall = useCallback(
+    (ball) => {
+      setBalls((prev) => {
+        if (prev.some((b) => b.seq === ball.seq)) return prev;
+        const next = [ball, ...prev.filter((b) => b.edition === ball.edition)].sort(
+          (a, b) => b.seq - a.seq
+        );
+        return next.slice(0, 120);
+      });
+
+      if (ball.isWicket) {
+        triggerWicketNotification(ball);
+      }
+
+      refreshMeta();
+    },
+    [refreshMeta, triggerWicketNotification]
+  );
+
+  const handleCommentary = useCallback(({ seq, commentary }) => {
+    setBalls((prev) =>
+      prev.map((b) => (b.seq === seq ? { ...b, commentary, commentaryStatus: 'ready' } : b))
+    );
+  }, []);
+
+  const handleChat = useCallback((message) => {
+    if (!message) return;
+    setChatMessages((prev) => {
+      const id = message.id || message._id;
+      if (prev.some((m) => (m.id || m._id) === id)) return prev;
+      return [...prev, message].slice(-80);
+    });
+  }, []);
+
+  const handleMatchReset = useCallback(() => {
+    setBalls([]);
+    setPredictions([]);
+    refreshMeta();
+  }, [refreshMeta]);
+
+  useEffect(() => {
+    if (match && balls.length > 0) {
+      saveOfflineMatchSnapshot(matchId, {
+        match,
+        balls: balls.slice(0, 30),
+        leaderboard,
+      });
+    }
+  }, [match, balls, leaderboard, matchId]);
+
+  const { status: wsStatus } = useMatchSocket({
+    matchId,
+    initialSeq,
+    enabled: !loading,
+    onBall: handleBall,
+    onCommentary: handleCommentary,
+    onChat: handleChat,
+    onPredictionScored: refreshMeta,
+    onInningsSummary: refreshMeta,
+    onMatchReset: handleMatchReset,
+  });
+
+  const handleToggleNotifications = async () => {
+    if (notificationsEnabled) {
+      setNotificationsEnabled(false);
+      return;
+    }
+    if (typeof Notification === 'undefined') {
+      setError('Push/Web Notifications are not supported in this browser.');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      setNotificationsEnabled(true);
+    } else {
+      setError('Notification permission was declined.');
+    }
+  };
+
+  const handleAuthenticated = (res) => {
+    const nextAuth = { token: res.token, user: res.user };
+    saveAuth(nextAuth);
+    setAuth(nextAuth);
+  };
+
+  const handleLogout = () => {
+    saveAuth(null);
+    setAuth({ token: null, user: null });
+    setPredictions([]);
+  };
+
+  return (
+    <div className="app-shell">
+      <a className="skip-link" href="#main-content">
+        Skip to match centre
+      </a>
+
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-dot" aria-hidden="true" />
+          <span className="brand-name">Krikbuzz Live</span>
+          <span className={`ws-pill ws-${wsStatus}`} role="status">
+            {wsStatus === 'live' ? <Wifi size={13} /> : <WifiOff size={13} />}
+            <span>{wsStatus === 'live' ? 'Live WS' : wsStatus}</span>
+          </span>
+        </div>
+
+        <div className="topbar-actions">
+          {matches.length > 1 && (
+            <select
+              aria-label="Select match"
+              className="match-select"
+              value={matchId}
+              onChange={(e) => setMatchId(e.target.value)}
+            >
+              {matches.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.title}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            className={`btn icon-pill ${notificationsEnabled ? 'active-bell' : ''}`}
+            onClick={handleToggleNotifications}
+            aria-label={notificationsEnabled ? 'Disable wicket alerts' : 'Enable wicket alerts'}
+            title="Wicket push notifications"
+          >
+            {notificationsEnabled ? <Bell size={15} /> : <BellOff size={15} />}
+            <span className="hide-xs">Alerts</span>
+          </button>
+
+          {auth.user ? (
+            <div className="user-pill">
+              <span>
+                {auth.user.name}
+                {auth.user.role === 'admin' ? ' (Admin)' : ''}
+              </span>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={handleLogout}
+                aria-label="Sign out"
+                title="Sign out"
+              >
+                <LogOut size={15} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn primary sm"
+              onClick={() => setAuthModalOpen(true)}
+            >
+              <LogIn size={14} />
+              <span>Sign in</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {wicketToast && (
+        <div className="wicket-toast" role="alert">
+          {wicketToast}
+        </div>
+      )}
+
+      {error && (
+        <div className="banner-error" role="alert">
+          <span>{error}</span>
+          <button type="button" className="link-btn" onClick={() => loadMatchBundle(matchId, auth.token)}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      <main id="main-content" className="main-container">
+        <Scoreboard
+          match={match}
+          recentBalls={balls}
+          loading={loading}
+          offlineCachedAt={offlineCachedAt}
+        />
+
+        {auth.user?.role === 'admin' && match && (
+          <AdminControls
+            match={match}
+            token={auth.token}
+            onUpdated={(updated) => setMatch(updated)}
+          />
+        )}
+
+        <div className="desktop-grid">
+          <div className={`col-panel ${activeTab === 'feed' ? 'mobile-visible' : 'mobile-hidden'}`}>
+            <BallFeed balls={balls} loading={loading} />
+          </div>
+
+          <div
+            className={`col-panel ${activeTab === 'predict' ? 'mobile-visible' : 'mobile-hidden'}`}
+          >
+            <PredictionsPanel
+              match={match}
+              user={auth.user}
+              token={auth.token}
+              predictions={predictions}
+              leaderboard={leaderboard}
+              onPredictionSubmitted={(pred) => {
+                setPredictions((prev) => [pred, ...prev]);
+                refreshMeta();
+              }}
+              onRequireAuth={() => setAuthModalOpen(true)}
+            />
+          </div>
+
+          <div className={`col-panel ${activeTab === 'chat' ? 'mobile-visible' : 'mobile-hidden'}`}>
+            <FanChat
+              matchId={matchId}
+              user={auth.user}
+              token={auth.token}
+              messages={chatMessages}
+              onRequireAuth={() => setAuthModalOpen(true)}
+            />
+          </div>
+
+          <div className={`col-panel ${activeTab === 'ask' ? 'mobile-visible' : 'mobile-hidden'}`}>
+            <AskMatch matchId={matchId} />
+          </div>
+        </div>
+      </main>
+
+      <nav className="mobile-nav" role="tablist" aria-label="Match sections">
+        {TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`mobile-nav-btn ${active ? 'active' : ''}`}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              <Icon size={18} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+      />
+    </div>
+  );
+}
