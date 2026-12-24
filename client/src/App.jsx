@@ -6,7 +6,9 @@ import {
   LogIn,
   LogOut,
   MessageSquare,
+  Moon,
   Radio,
+  Sun,
   Target,
   Wifi,
   WifiOff,
@@ -26,6 +28,7 @@ import { FanChat } from './components/FanChat.jsx';
 import { AskMatch } from './components/AskMatch.jsx';
 import { AdminControls } from './components/AdminControls.jsx';
 import { AuthModal } from './components/AuthModal.jsx';
+import { MatchSelector } from './components/MatchSelector.jsx';
 
 const TABS = [
   { id: 'feed', label: 'Feed', icon: Radio },
@@ -37,12 +40,35 @@ const TABS = [
 export default function App() {
   const [auth, setAuth] = useState(() => getSavedAuth());
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState('feed');
-  const [desktopSideTab, setDesktopSideTab] = useState('predict'); // predict | chat | ask
-  const [scoreboardView, setScoreboardView] = useState('live'); // live | scorecard | chart
+  const [activeTab, setActiveTab] = useState(() => sessionStorage.getItem('kb_active_tab') || 'feed');
+  const [desktopSideTab, setDesktopSideTab] = useState(
+    () => sessionStorage.getItem('kb_side_tab') || 'predict'
+  ); // predict | chat | ask
+  const [scoreboardView, setScoreboardView] = useState(
+    () => sessionStorage.getItem('kb_sb_view') || 'live'
+  ); // live | scorecard | chart
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem('krikbuzz_theme_v1');
+      if (saved === 'light' || saved === 'dark') return saved;
+      if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) {
+        return 'light';
+      }
+    } catch {}
+    return 'dark';
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('krikbuzz_theme_v1', theme);
+    } catch {}
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#f4f7fb' : '#060d16');
+  }, [theme]);
 
   const [matches, setMatches] = useState([]);
-  const [matchId, setMatchId] = useState('demo');
+  const [matchId, setMatchId] = useState(() => sessionStorage.getItem('kb_match_id') || 'demo');
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]); // newest first
   const [chatMessages, setChatMessages] = useState([]);
@@ -61,14 +87,23 @@ export default function App() {
     );
   });
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('kb_active_tab', activeTab);
+      sessionStorage.setItem('kb_side_tab', desktopSideTab);
+      sessionStorage.setItem('kb_sb_view', scoreboardView);
+      sessionStorage.setItem('kb_match_id', matchId);
+    } catch {}
+  }, [activeTab, desktopSideTab, scoreboardView, matchId]);
+
   const initialSeq = useMemo(() => {
     const maxBallSeq = balls.length > 0 ? Math.max(...balls.map((b) => b.seq || 0)) : 0;
     return Math.max(match?.nextSeq || 0, maxBallSeq);
   }, [balls, match?.nextSeq]);
 
   const loadMatchBundle = useCallback(
-    async (targetMatchId, authToken) => {
-      setLoading(true);
+    async (targetMatchId, authToken, { silent = false } = {}) => {
+      if (!silent) setLoading(true);
       setError('');
       try {
         const [matchesRes, matchRes, ballsRes, lbRes, chatRes] = await Promise.all([
@@ -91,6 +126,14 @@ export default function App() {
         setChatMessages(chatRes.messages || []);
         setOfflineCachedAt(null);
 
+        // If saved matchId no longer exists (e.g. pruned archive), fall back to 'demo'
+        if (
+          targetMatchId !== 'demo' &&
+          !matchesRes.matches?.some((m) => m.id === targetMatchId)
+        ) {
+          setMatchId('demo');
+        }
+
         saveOfflineMatchSnapshot(targetMatchId, {
           match: fetchedMatch,
           balls: currentEditionBalls.slice(0, 30),
@@ -106,6 +149,10 @@ export default function App() {
           setPredictions([]);
         }
       } catch (err) {
+        if (targetMatchId !== 'demo' && err.status === 404) {
+          setMatchId('demo');
+          return;
+        }
         const cached = loadOfflineMatchSnapshot(targetMatchId);
         if (cached) {
           setMatch(cached.match);
@@ -123,7 +170,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    loadMatchBundle(matchId, auth.token);
+    loadMatchBundle(matchId, auth.token, { silent: Boolean(match && match.id === matchId) });
   }, [matchId, auth.token, loadMatchBundle]);
 
   const refreshMeta = useCallback(async () => {
@@ -290,20 +337,18 @@ export default function App() {
         </div>
 
         <div className="topbar-actions">
-          {matches.length > 1 && (
-            <select
-              aria-label="Select match"
-              className="match-select"
-              value={matchId}
-              onChange={(e) => setMatchId(e.target.value)}
-            >
-              {matches.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.title}
-                </option>
-              ))}
-            </select>
-          )}
+          <MatchSelector matches={matches} value={matchId} onChange={setMatchId} />
+
+          <button
+            type="button"
+            className="btn icon-pill"
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+          >
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            <span className="hide-xs">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
 
           <button
             type="button"

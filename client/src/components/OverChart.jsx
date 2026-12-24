@@ -84,14 +84,14 @@ export function OverChart({ balls, oversPerInnings = 10 }) {
                 x2={width - padR}
                 y1={y}
                 y2={y}
-                stroke="rgba(148,163,184,0.16)"
+                stroke="var(--chart-grid)"
                 strokeDasharray="3 3"
               />
               <text
                 x={padL - 6}
                 y={y + 4}
                 textAnchor="end"
-                fill="#94a3b8"
+                fill="var(--text-muted)"
                 fontSize="10"
               >
                 {label}
@@ -145,7 +145,7 @@ export function OverChart({ balls, oversPerInnings = 10 }) {
                 x={cx}
                 y={height - 8}
                 textAnchor="middle"
-                fill="#94a3b8"
+                fill="var(--text-muted)"
                 fontSize="10"
               >
                 {d.over}
