@@ -40,6 +40,11 @@ flowchart LR
    - Email: `admin@krikbuzz.live`
    - Password: `Admin@123`
 
+   Test fan login:
+   - Sign up via UI (**Sign in → Sign up**) or `POST /api/auth/signup` with `{ "email": "fan@krikbuzz.live", "password": "Fan@123", "name": "Test Fan" }` (public signup always enforces `role: "fan"`).
+
+   Environment template: see [.env.example](./.env.example).
+
 4. **Run production build**:
    ```bash
    npm run build
@@ -75,6 +80,26 @@ npm run test:realtime
 - `POST /api/matches/:id/chat` `{ text }` (5 msgs / 10s rate limit → `429`; AI moderation → `422`)
 - `POST /api/matches/:id/ask` `{ question }` → `{ "answer": "...", "refused": boolean }`
 - `POST /api/matches/:id/simulate` (admin-only `403` for fans)
+
+## Feature Status
+
+| Requirement | Status | Notes |
+|---|---|---|
+| M1 Auth & Roles (`fan` / `admin`) | Implemented | JWT Bearer auth; public signup enforces `fan`; admin seeded on boot |
+| M2 Sequenced Live Feed & Scorecard | Implemented | Monotonic `seq`, legal-ball overs (`X.Y`), runs, wickets, CRR/RRR |
+| M3 Realtime WS Fan-Out & Replay | Implemented | `/ws?matchId=<id>&since=<seq>`; tested with 50 concurrent clients `<1s` |
+| M4 Over Predictions & Leaderboard | Implemented | `0-5`, `6-10`, `11+`; over-start locking (`409`); unique per user/over; `10`/`3` pts |
+| M5 Fan Chat Moderation & Rate Limit | Implemented | Realtime WS broadcast; 5 msgs / 10s (`429`); abuse moderation (`422`) |
+| M6 AI Commentary & Ask the Match | Implemented | Async non-blocking commentary; DB-grounded Q&A + refusal guardrails |
+| M7 Mobile UI, A11y & States | Implemented | Mobile-first responsive layout, skeletons, empty/error states, ARIA roles |
+| G1 Multi-Instance Redis Pub/Sub | Implemented | `ioredis` pub/sub (`REDIS_URL`) + Redis chat rate limit with local fallback |
+| G2 3-Highlight Innings Summary | Implemented | Generated asynchronously on innings end and broadcast via WS |
+| Bonus: Wicket Alerts, Offline PWA, Voice Ask | Implemented | Browser/SW notifications, `sw.js` + `localStorage` scorecard, Web Speech API |
+
+## AI Usage Log
+
+- **Development Assistance:** Used AI coding tools to scaffold boilerplate Express routes, Mongoose models, React components, Mermaid architecture diagrams, and automated test cases, reviewing and adjusting every module (including fixing moderation word-boundary matching, rate-limit ordering after `422`, `MatchBalls` multi-edition indexing, and updating the Gemini model to `gemini-flash-lite-latest` after verifying live API responses).
+- **Runtime AI Design:** Gemini (`GEMINI_API_KEY`) powers per-ball commentary, secondary chat moderation, innings summaries, and "Ask the Match", paired with deterministic regex moderation, out-of-scope topic guardrails (`UNANSWERABLE_TOPIC_RE`), and a DB-computed fallback engine so no stats are invented and live ball delivery is never blocked.
 
 ## Architecture & Walkthrough Notes
 

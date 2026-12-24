@@ -152,3 +152,12 @@ flowchart LR
   - Horizontally shard WebSocket gateway processes behind L4/L7 load balancing via Redis pub/sub.
   - Serialize each ball payload string **once per room** rather than per client.
   - Cache recent balls in a Redis sorted set (`seq -> JSON`) to absorb reconnect replays off MongoDB, and add short-TTL edge caching for `GET /api/matches`.
+
+## 7. Key Architecture Trade-offs
+
+| Decision | Chosen Approach | Alternative Considered | Why Chosen / Trade-off |
+|---|---|---|---|
+| Realtime Transport | Native `ws` at `/ws?matchId=...&since=...` | Socket.IO | Matches the raw WebSocket test contract directly with lower framing overhead; requires implementing room & reconnect logic explicitly in `wsHub.js`. |
+| Ball Persistence | One `MatchBalls` doc per `(matchId, edition)` (`$slice: -500`) | Unbounded per-ball `balls` collection | Keeps all deliveries and `runsBreakdown` of a match in one readable document and preserves completed editions separately; assumes <= 500 balls per match edition (well above T20). |
+| Scaling & Local Dev | Redis pub/sub (`ioredis`) with `EventEmitter` fallback | Mandatory Redis / Kafka | Zero-config local & test startup when `REDIS_URL` is unset while supporting multi-instance fan-out when `REDIS_URL` is provided. |
+| AI Reliability | Non-blocking `setImmediate` commentary + strict `MATCH_DATA` JSON & deterministic fallback | Blocking synchronous LLM call per ball | Ensures `< 1s` ball fan-out and prevents hallucinated numbers even under LLM latency spikes or missing keys. |
