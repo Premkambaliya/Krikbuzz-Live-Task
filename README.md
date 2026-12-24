@@ -2,6 +2,8 @@
 
 A mobile-first, real-time cricket match centre with live WebSocket ball fan-out, reconnect replay, over predictions & leaderboard, AI-moderated fan chat, grounded "Ask the Match" Q&A, non-blocking per-ball AI commentary, and Redis multi-instance pub/sub scaling.
 
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for system diagrams, data models, reconnect replay mechanics, AI guardrails, and 100k-fan scaling notes.
+
 ## Stack (100% JavaScript)
 
 - **Frontend**: React 18 + Vite PWA (`client/`) with Service Worker offline scorecard caching, Web Notifications for wickets, and Web Speech API voice "Ask the Match".
