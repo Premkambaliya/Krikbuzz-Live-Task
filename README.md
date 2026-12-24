@@ -2,14 +2,22 @@
 
 A mobile-first, real-time cricket match centre with live WebSocket ball fan-out, reconnect replay, over predictions & leaderboard, AI-moderated fan chat, grounded "Ask the Match" Q&A, non-blocking per-ball AI commentary, and Redis multi-instance pub/sub scaling.
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for system diagrams, data models, reconnect replay mechanics, AI guardrails, and 100k-fan scaling notes.
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for full ER diagrams, sequence flows, AI guardrails, and 100k-fan scaling notes.
+
+```mermaid
+flowchart LR
+    UI["React PWA (Live UI, Voice Ask, Offline SW)"] <-->|"REST + WS /ws?since=seq"| API["Node.js + Express + ws"]
+    API <-->|"Pub/Sub & Rate Limit"| Redis["Redis (Optional Multi-Instance)"]
+    API --> Mongo["MongoDB (Match, MatchBalls, Prediction, Chat, User)"]
+    API -.->|"Async Commentary & Grounded Q&A"| AI["Gemini / Groq LLM"]
+```
 
 ## Stack (100% JavaScript)
 
 - **Frontend**: React 18 + Vite PWA (`client/`) with Service Worker offline scorecard caching, Web Notifications for wickets, and Web Speech API voice "Ask the Match".
 - **Backend**: Node.js + Express + `ws` native WebSockets (`server/`).
 - **Database**: MongoDB (`mongoose`), with automatic `mongodb-memory-server` fallback for zero-config local/test runs when `ALLOW_MEMORY_DB_FALLBACK=true`.
-- **Scaling**: Redis pub/sub (`ioredis`) across multiple API instances (`docker-compose.yml` + `deploy/nginx.conf`), with local `EventEmitter` fallback when `REDIS_URL` is unset.
+- **Scaling**: Redis pub/sub (`ioredis`) across multiple Node.js API instances (`REDIS_URL` + `INSTANCE_ID`), with local `EventEmitter` fallback when `REDIS_URL` is unset.
 - **AI**: Multi-provider LLM client (Gemini, Groq, OpenRouter, OpenAI) with strict anti-hallucination guardrails and deterministic grounded fallback when no API key is configured.
 
 ## Quick Start
@@ -38,10 +46,11 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for system diagrams, data models, recon
    npm start
    ```
 
-5. **Run multi-instance Redis + MongoDB stack with Docker**:
+5. **Run 2 API instances with Redis pub/sub (optional G1 scaling)**:
+   Start two Node processes pointing at the same `MONGODB_URI` and `REDIS_URL`:
    ```bash
-   npm run build
-   docker compose up --build
+   PORT=4000 INSTANCE_ID=api-1 DEMO_SIMULATOR_ENABLED=true REDIS_URL=redis://127.0.0.1:6379 npm start
+   PORT=4001 INSTANCE_ID=api-2 DEMO_SIMULATOR_ENABLED=false REDIS_URL=redis://127.0.0.1:6379 npm start
    ```
 
 ## Running Tests
@@ -77,4 +86,4 @@ npm run test:realtime
 
 3. **What breaks first at 100,000 fans (and how to scale)**:
    - *First bottleneck*: A single Node.js WebSocket process saturates CPU/memory/FD limits (`ulimit` + JSON serialization `100k * payload` per ball) and MongoDB read queries if 100k reconnecting clients hit `Ball.find` simultaneously after a blip.
-   - *Mitigation*: Horizontal WebSocket edge nodes behind L4/L7 load balancing using Redis pub/sub (already implemented in `pubsub.js` + `docker-compose.yml`), pre-serialized broadcast buffers (serialize each ball JSON string once per room instead of per socket), Redis sorted-set caching of recent balls (`seq -> JSON`) to absorb reconnect storms off MongoDB, and CDN/edge caching for `GET /api/matches`.
+   - *Mitigation*: Horizontal WebSocket edge nodes behind L4/L7 load balancing using Redis pub/sub (already implemented in `server/src/realtime/pubsub.js`), pre-serialized broadcast buffers (serialize each ball JSON string once per room instead of per socket), Redis sorted-set caching of recent balls (`seq -> JSON`) to absorb reconnect storms off MongoDB, and CDN/edge caching for `GET /api/matches`.

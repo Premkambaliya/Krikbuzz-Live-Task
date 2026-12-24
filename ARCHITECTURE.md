@@ -2,53 +2,97 @@
 
 See [README.md](./README.md) for quick-start commands, environment configuration, and the HTTP/WebSocket contract.
 
-## High-Level Topology
+## 1. High-Level Topology
 
 ```mermaid
 flowchart LR
-    Client["React PWA Client\n(Mobile-First + SW + WS)"]
-    LB["Nginx / Load Balancer\n(/api + /ws)"]
-    API1["Node.js + Express + ws\nInstance 1 (Simulator)"]
-    API2["Node.js + Express + ws\nInstance 2"]
-    Redis["Redis Pub/Sub & Rate Limit\n(Optional, local fallback)"]
-    Mongo["MongoDB\n(Match, MatchBalls, Prediction, ChatMessage, User)"]
-    LLM["Gemini / Groq / OpenAI\n(Non-blocking + Guardrails)"]
+    Client["React PWA Client (Mobile + Offline SW + WS)"]
+    API1["Node.js + Express + ws (Instance 1 / Simulator)"]
+    API2["Node.js + Express + ws (Instance 2)"]
+    Redis["Redis Pub/Sub and Chat Rate Limiter"]
+    Mongo["MongoDB (Match, MatchBalls, Prediction, ChatMessage, User)"]
+    LLM["Gemini / Groq / OpenAI (Commentary, Ask, Moderation)"]
 
-    Client <-->|HTTPS + WSS| LB
-    LB <--> API1
-    LB <--> API2
-    API1 <--> Redis
-    API2 <--> Redis
+    Client <-->|"HTTPS + WSS"| API1
+    Client <-->|"HTTPS + WSS"| API2
+    API1 <-->|"krikbuzz:match:*"| Redis
+    API2 <-->|"krikbuzz:match:*"| Redis
     API1 --> Mongo
     API2 --> Mongo
-    API1 -.->|Async Commentary, Ask, Mod| LLM
-    API2 -.->|Ask, Mod| LLM
+    API1 -.->|"Non-blocking AI"| LLM
+    API2 -.->|"Ask & Moderation"| LLM
 ```
 
-## Module Layout
+## 2. MongoDB Data Model
 
-- **Backend (`server/src/`)**
-  - `index.js` & `app.js`: Boots MongoDB (`config/db.js`), Redis/local pub-sub (`realtime/pubsub.js`), admin seed + `demo` match (`services/matchEngine.js`), HTTP routes, WebSocket server (`realtime/wsHub.js`), and serves `client/dist` in production.
-  - `middleware/auth.js` & `routes/auth.js`: JWT Bearer authentication (`requireAuth`, `optionalAuth`, `requireAdmin`) with `bcryptjs` password hashing. Public `/api/auth/signup` enforces `role: 'fan'`.
-  - `models/`:
-    - `User.js`: `email` (unique), `passwordHash`, `name`, `role` (`'fan' | 'admin'`).
-    - `Match.js`: Match metadata, `oversPerInnings`, `edition`, monotonic `nextSeq`, `currentInnings`, `target`, `result`, `simulatorRunning`, `archiveOf`, and per-innings batter/bowler/summary snapshots.
-    - `MatchBalls.js`: One document per `(matchId, edition)` (`collection: 'matchballs'`), holding aggregated `summary.runsBreakdown` (`dot`, `one`, `two`, `three`, `four`, `six`, `extra`, `wicket`) and an ordered `balls` array (capped via `$slice: -500`).
-    - `Prediction.js`: Unique compound index `{ matchId: 1, edition: 1, userId: 1, innings: 1, over: 1 }` preventing duplicate predictions per fan per over.
-    - `ChatMessage.js`: Per-match persisted chat messages indexed by `{ matchId: 1, createdAt: -1 }`.
-  - `services/matchEngine.js` & `services/scorecard.js`: Per-match async lock (`withMatchLock`) serializing deliveries, legal-ball overs (`X.Y`), strike/bowler rotation, over-end prediction scoring, match archiving (`<matchId>-ed-<edition>`), and non-blocking async commentary/innings summary dispatch.
-  - `services/simulator.js`: Drives the `demo` match (`DEMO_BALL_INTERVAL_MS`, default `2500ms`), auto-archiving and looping when `DEMO_AUTO_LOOP=true`.
-  - `services/aiService.js`: Chat moderation (`moderateChatMessage`), per-ball commentary (`generateBallCommentary`), grounded Q&A (`answerMatchQuestion`), and 3-highlight innings summaries (`generateInningsSummary`).
+```mermaid
+erDiagram
+    USER ||--o{ PREDICTION : places
+    USER ||--o{ CHATMESSAGE : sends
+    MATCH ||--o{ MATCHBALLS : stores_by_edition
+    MATCH ||--o{ PREDICTION : tracks
+    MATCH ||--o{ CHATMESSAGE : hosts
 
-- **Frontend (`client/src/`)**
-  - `App.jsx`: Coordinates REST bootstrap, offline `localStorage` snapshot fallback, WebSocket event handling, and browser/Service Worker wicket alerts.
-  - `hooks/useMatchSocket.js`: Connects `/ws?matchId=<id>&since=<seq>` with exponential-backoff reconnects tracking `lastSeqRef`.
-  - `components/`: `Scoreboard.jsx`, `OverChart.jsx`, `BallFeed.jsx`, `PredictionsPanel.jsx`, `FanChat.jsx`, `AskMatch.jsx` (with Web Speech API voice input), `AdminControls.jsx`, `AuthModal.jsx`.
-  - `public/sw.js` & `public/manifest.webmanifest`: Offline shell/asset caching and notification click handling.
+    USER {
+        ObjectId _id
+        string email
+        string name
+        string role
+    }
+    MATCH {
+        string _id
+        string title
+        int edition
+        int nextSeq
+        int currentInnings
+        string status
+        int target
+    }
+    MATCHBALLS {
+        string matchId
+        int edition
+        string status
+        int latestSeq
+        object summary
+        array balls
+    }
+    PREDICTION {
+        string matchId
+        int edition
+        ObjectId userId
+        int innings
+        int over
+        string bucket
+        int pointsAwarded
+    }
+    CHATMESSAGE {
+        string matchId
+        ObjectId userId
+        string userName
+        string text
+    }
+```
 
-## Key Engineering Flows
+- **`MatchBalls` (`server/src/models/MatchBalls.js`)**: Stores one document per `(matchId, edition)` with `summary.runsBreakdown` (`dot`, `one`, `two`, `three`, `four`, `six`, `extra`, `wicket`) and an ordered `balls` array (capped via `$slice: -500`), preserving completed editions alongside active matches.
+- **`Prediction` (`server/src/models/Prediction.js`)**: Enforces one prediction per fan per over via unique compound index `{ matchId: 1, edition: 1, userId: 1, innings: 1, over: 1 }`.
 
-### 1. Race-Free Reconnect Replay (`/ws?matchId=<id>&since=<seq>`)
+## 3. Ball Delivery & Non-Blocking AI Pipeline
+
+```mermaid
+flowchart TD
+    Trigger["Simulator Tick or Admin /simulate"] --> Lock["withMatchLock per matchId"]
+    Lock --> Update["Update Innings, Batters, Bowlers, Over & Increment seq"]
+    Update --> Persist["Save Match and Append to MatchBalls"]
+    Persist --> Fanout["Broadcast type:ball via Pub/Sub & WebSocket (< 1s)"]
+    Persist --> AsyncComm["setImmediate: Generate 1-line AI Commentary"]
+    AsyncComm --> SaveComm["Update MatchBalls.balls.$.commentary & Emit type:commentary"]
+    Persist --> OverEnd{"Over Completed?"}
+    OverEnd -->|Yes| ScorePred["Score Predictions (10 exact / 3 adjacent) & Emit prediction_scored"]
+    Persist --> InnEnd{"Innings Ended?"}
+    InnEnd -->|Yes| AsyncSum["setImmediate: Generate 3-Highlight Innings Summary & Emit innings_summary"]
+```
+
+## 4. Race-Free Reconnect Replay (`/ws?matchId=<id>&since=<seq>`)
 
 ```mermaid
 sequenceDiagram
@@ -60,33 +104,51 @@ sequenceDiagram
     H->>H: Register clientState (ready=false, lastSentSeq=10, buffer=[])
     H-->>C: {"type":"connected","since":10}
     H->>DB: MatchBalls.getBallsSince("demo", 10)
-    Note over H: Live ball seq=13 arrives during DB query -> pushed to clientState.buffer
+    Note over H: Live ball seq=13 arrives during DB query -> queued in clientState.buffer
     DB-->>H: Balls seq 11, 12
-    H-->>C: Send seq 11, 12 (update lastSentSeq=12)
+    H-->>C: Send seq 11, 12 (lastSentSeq=12)
     H->>H: Drain buffer where seq > lastSentSeq
-    H-->>C: Send seq 13 (update lastSentSeq=13)
+    H-->>C: Send seq 13 (lastSentSeq=13)
     H->>H: Set ready=true (direct live delivery)
 ```
 
-Registering the socket in the match room *before* awaiting MongoDB guarantees zero missed deliveries between the DB snapshot and live stream, while `lastSentSeq` prevents duplicate frames.
+Registering the socket in the match room *before* awaiting MongoDB guarantees zero missed deliveries between the DB query and live stream, while `lastSentSeq` prevents duplicate frames.
 
-### 2. Non-Blocking AI Commentary & Anti-Hallucination Guardrails
+## 5. AI Grounding & Anti-Hallucination Flow
 
-- **Commentary (M6a):** `recordBall()` persists the delivery and broadcasts `{ type: "ball", ... }` immediately. Commentary generation is scheduled via `setImmediate` (`generateAndBroadcastCommentaryAsync`) strictly from the single delivery JSON payload, then updates `MatchBalls` and emits `{ type: "commentary", seq, commentary }`.
-- **Ask the Match (M6b):** `buildMatchFacts(match, balls)` aggregates batters, bowlers, overs, boundaries, and extras directly from stored `MatchBalls` records for that match edition. Out-of-scope topics (weather, salaries, toss, future winners, external trivia) are blocked upfront by `UNANSWERABLE_TOPIC_RE`, and the LLM prompt restricts answers strictly to `MATCH_DATA` JSON with explicit refusal instructions. A deterministic grounded engine handles fallback if an external LLM is unavailable.
+```mermaid
+flowchart LR
+    Q["User Question"] --> Guard{"Out-of-Scope Topic Check?"}
+    Guard -->|"Weather, Salary, Toss, Future"| Refuse["Return Guardrail Refusal (refused: true)"]
+    Guard -->|"Match Stat Question"| Facts["buildMatchFacts() from MatchBalls"]
+    Facts --> LLM["Gemini / Groq with Strict MATCH_DATA JSON Prompt"]
+    LLM -->|"Success"| Ans["Grounded Answer (provider: llm)"]
+    LLM -->|"Unavailable / Timeout"| Det["Deterministic Stat Resolver (provider: grounded-engine)"]
+```
 
-### 3. Prediction Locking & Scoring (M4) & Chat Controls (M5)
+- **Ask the Match (`server/src/services/aiService.js`)**: `buildMatchFacts(match, balls)` computes exact batter, bowler, over, boundary, and extra totals directly from MongoDB `MatchBalls` records. Both the guardrail filter and system prompt block unverified numbers and external trivia.
+- **Fan Chat (`server/src/routes/matches.js`)**: Enforces a sliding-window rate limit of 5 messages per 10 seconds (`429`) without counting `422` AI-moderation blocks against valid message quota.
 
-- **Predictions:** `POST /api/matches/:id/predictions` checks `MatchBalls.hasOverStarted(matchId, edition, innings, over)` and rejects started/finished overs with HTTP `409`. The unique MongoDB index enforces one prediction per fan per over (`409` on duplicate). When the 6th legal ball of an over completes, `scoreOverPredictions()` awards `10` pts (exact bucket) or `3` pts (adjacent bucket).
-- **Fan Chat:** `checkChatRateLimit()` enforces a sliding window of 5 messages per 10 seconds (`429`) using Redis sorted sets when `REDIS_URL` is configured (or an in-memory timestamp array locally), without letting `422` moderation rejections consume valid message quota.
+## 6. Scaling & 100,000-Fan Bottleneck Analysis
 
-### 4. Scaling & 100,000-Fan Bottleneck Analysis (G1)
+```mermaid
+flowchart LR
+    Fans["100,000 Concurrent Fans"] --> EdgeLB["L4 / L7 Load Balancer"]
+    EdgeLB --> GW1["WS Edge Node 1 (Serialized Once / Room)"]
+    EdgeLB --> GW2["WS Edge Node 2 (Serialized Once / Room)"]
+    EdgeLB --> GWn["WS Edge Node N"]
+    Sim["Match Engine Writer"] --> RedisBus["Redis Pub/Sub + Sorted-Set Replay Cache"]
+    RedisBus --> GW1
+    RedisBus --> GW2
+    RedisBus --> GWn
+    Sim --> MongoPrimary["MongoDB Primary"]
+```
 
-- **Multi-instance WebSocket scaling:** `realtime/pubsub.js` uses Redis `ioredis` pub/sub (`krikbuzz:match:<id>`) so any instance receiving a delivery fans it out to sockets connected across all instances (`docker-compose.yml` + `deploy/nginx.conf`).
+- **Multi-instance WebSocket scaling (`server/src/realtime/pubsub.js`)**: Uses Redis `ioredis` pub/sub (`krikbuzz:match:<id>`) so any instance receiving a delivery fans it out across all instances (`PORT=4000`/`4001` with shared `REDIS_URL`).
 - **What breaks first at 100,000 concurrent fans:**
-  1. Single-process event-loop CPU & socket file-descriptor saturation from `100,000` per-socket `JSON.stringify` calls per ball (`~33k+` frames/sec during bursts).
+  1. Single-process event-loop CPU & file-descriptor limits from `100,000` per-socket `JSON.stringify` calls per delivery.
   2. Reconnect stampedes hitting MongoDB `MatchBalls` simultaneously after a network blip.
 - **Scale-out mitigations:**
   - Horizontally shard WebSocket gateway processes behind L4/L7 load balancing via Redis pub/sub.
-  - Serialize each ball event string **once per room** rather than per client.
-  - Cache recent balls in a Redis sorted set (`seq -> JSON`) to absorb reconnect replays without touching MongoDB, and put `GET /api/matches` behind short-TTL edge caching.
+  - Serialize each ball payload string **once per room** rather than per client.
+  - Cache recent balls in a Redis sorted set (`seq -> JSON`) to absorb reconnect replays off MongoDB, and add short-TTL edge caching for `GET /api/matches`.
