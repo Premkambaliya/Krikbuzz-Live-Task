@@ -258,4 +258,50 @@ test('Full API contract: auth, roles, live balls, predictions, chat moderation &
   const archivedBalls = await req(baseUrl, '/api/matches/one-over-test-ed-1/balls?since=0');
   assert.equal(archivedBalls.status, 200);
   assert.equal(archivedBalls.data.balls.length, 12);
+
+  // 9. Sliding 2h-3h data retention: keeps below 3h, prunes oldest 1h once >= 3h while keeping live match
+  const { Match } = await import('../src/models/Match.js');
+  const { ChatMessage } = await import('../src/models/ChatMessage.js');
+  const { pruneExpiredMatchData } = await import('../src/services/retention.js');
+
+  const now = new Date();
+  const h = (hrs) => new Date(now.getTime() - hrs * 3600 * 1000);
+
+  // Age archived edition 1 to 2.5h old (< 3h) -> should NOT prune yet
+  await Match.collection.updateOne(
+    { _id: 'one-over-test-ed-1' },
+    { $set: { createdAt: h(2.5) } }
+  );
+  await MatchBalls.collection.updateOne(
+    { matchId: 'one-over-test', edition: 1 },
+    { $set: { createdAt: h(2.5), updatedAt: h(2.5) } }
+  );
+  const before3h = await pruneExpiredMatchData({ now, maxHours: 3, keepHours: 2, enabled: true });
+  assert.equal(before3h.pruned, false);
+
+  // Age archived edition 1 to 3.1h old (>= 3h) and add a 1h-old chat + 2.6h-old chat
+  await Match.collection.updateOne(
+    { _id: 'one-over-test-ed-1' },
+    { $set: { createdAt: h(3.1) } }
+  );
+  await MatchBalls.collection.updateOne(
+    { matchId: 'one-over-test', edition: 1 },
+    { $set: { createdAt: h(3.1), updatedAt: h(3.1) } }
+  );
+  const activeUser = await (await import('../src/models/User.js')).User.findOne({ email: 'fan1@example.com' });
+  await ChatMessage.create([
+    { matchId: 'one-over-test', userId: activeUser._id, userName: 'Fan One', text: 'Old 2.6h msg', createdAt: h(2.6) },
+    { matchId: 'one-over-test', userId: activeUser._id, userName: 'Fan One', text: 'Recent 1h msg', createdAt: h(1.0) },
+  ]);
+
+  const at3h = await pruneExpiredMatchData({ now, maxHours: 3, keepHours: 2, enabled: true });
+  assert.equal(at3h.pruned, true);
+  assert.equal(at3h.deleted.matches, 1);
+  assert.equal(at3h.deleted.matchBalls, 1);
+  assert.equal(at3h.deleted.chatMessages, 1);
+
+  // Active match & its current edition + recent 1h chat remain intact
+  assert.ok(await Match.exists({ _id: 'one-over-test' }));
+  assert.ok(await MatchBalls.exists({ matchId: 'one-over-test', edition: 2 }));
+  assert.equal(await ChatMessage.countDocuments({ matchId: 'one-over-test' }), 1);
 });

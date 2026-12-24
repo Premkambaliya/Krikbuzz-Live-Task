@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import { Match } from '../models/Match.js';
 import { ensureDemoMatch, recordBall } from './matchEngine.js';
+import { pruneExpiredMatchData } from './retention.js';
 
 export function generateRealisticDelivery() {
   const r = Math.random();
@@ -47,6 +48,7 @@ class DemoSimulator {
     this.timer = null;
     this.isTicking = false;
     this.cooldownTicks = 0;
+    this.lastRetentionCheckAt = 0;
   }
 
   start() {
@@ -91,6 +93,15 @@ class DemoSimulator {
 
       const delivery = generateRealisticDelivery();
       await recordBall('demo', delivery, { autoLoopOnComplete: env.demoAutoLoop });
+
+      // Check sliding 2h-3h data retention every 60 seconds
+      const nowMs = Date.now();
+      if (nowMs - this.lastRetentionCheckAt >= 60_000) {
+        this.lastRetentionCheckAt = nowMs;
+        pruneExpiredMatchData().catch((err) => {
+          console.error('[retention] Cleanup error:', err.message);
+        });
+      }
     } finally {
       this.isTicking = false;
     }
