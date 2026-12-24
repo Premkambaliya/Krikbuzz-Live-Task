@@ -1,5 +1,8 @@
 # Krikbuzz Live
 
+> **Live Link:** https://krikbuzz-live-task.onrender.com/  
+> **Health Endpoint:** https://krikbuzz-live-task.onrender.com/api/health
+
 A mobile-first, real-time cricket match centre with live WebSocket ball fan-out, reconnect replay, over predictions & leaderboard, AI-moderated fan chat, grounded "Ask the Match" Q&A, non-blocking per-ball AI commentary, and Redis multi-instance pub/sub scaling.
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for full ER diagrams, sequence flows, AI guardrails, and 100k-fan scaling notes.
@@ -14,7 +17,7 @@ flowchart LR
 
 ## Stack (100% JavaScript)
 
-- **Frontend**: React 18 + Vite PWA (`client/`) with Service Worker offline scorecard caching, Web Notifications for wickets, and Web Speech API voice "Ask the Match".
+- **Frontend**: React 18 + Vite PWA (`client/`) with Light/Dark theme toggle, custom `MatchSelector` dropdown, `Live` / `Scorecard` (collapsible ball-by-ball) / `Overs` (SVG Manhattan chart) views, live `10:00 → 00:00` next-match countdown, `sessionStorage` reload continuity, Service Worker offline scorecard caching, Web Notifications for wickets, and Web Speech API voice "Ask the Match".
 - **Backend**: Node.js + Express + `ws` native WebSockets (`server/`).
 - **Database**: MongoDB (`mongoose`), with automatic `mongodb-memory-server` fallback for zero-config local/test runs when `ALLOW_MEMORY_DB_FALLBACK=true` and a sliding 2h–3h retention window (`RETENTION_MAX_HOURS=3`, `RETENTION_KEEP_HOURS=2`) that prunes expired history while keeping active matches intact.
 - **Simulator**: Always-live `demo` match (`DEMO_OVERS_PER_INNINGS=20`, `DEMO_BALL_INTERVAL_MS=2500`, 10:00 per match) cycling through an 8-team, 28-fixture round-robin schedule (`IND`, `AUS`, `ENG`, `SA`, `NZ`, `PAK`, `SL`, `WI`) when `DEMO_AUTO_LOOP=true`.
@@ -92,7 +95,7 @@ npm run test:realtime
 | M4 Over Predictions & Leaderboard | Implemented | `0-5`, `6-10`, `11+`; over-start locking (`409`); unique per user/over; `10`/`3` pts |
 | M5 Fan Chat Moderation & Rate Limit | Implemented | Realtime WS broadcast; 5 msgs / 10s (`429`); abuse moderation (`422`) |
 | M6 AI Commentary & Ask the Match | Implemented | Async non-blocking commentary; DB-grounded Q&A + refusal guardrails |
-| M7 Mobile UI, A11y & States | Implemented | Mobile-first responsive layout, skeletons, empty/error states, ARIA roles |
+| M7 Mobile UI, A11y & States | Implemented | Mobile-first responsive layout, Light/Dark themes, skeletons, empty/error states, ARIA roles |
 | G1 Multi-Instance Redis Pub/Sub | Implemented | `ioredis` pub/sub (`REDIS_URL`) + Redis chat rate limit with local fallback |
 | G2 3-Highlight Innings Summary | Implemented | Generated asynchronously on innings end and broadcast via WS |
 | Bonus: Wicket Alerts, Offline PWA, Voice Ask | Implemented | Browser/SW notifications, `sw.js` + `localStorage` scorecard, Web Speech API |
@@ -111,5 +114,5 @@ npm run test:realtime
    In `server/src/services/aiService.js`, `buildMatchFacts(match, balls)` computes exact totals, batter/bowler aggregates, and overs directly from stored MongoDB `MatchBalls` records. Unanswerable topics (weather, salaries, future winners, external trivia) are blocked upfront by guardrails, and the LLM prompt strictly restricts responses to `MATCH_DATA` JSON with explicit refusal instructions.
 
 3. **What breaks first at 100,000 fans (and how to scale)**:
-   - *First bottleneck*: A single Node.js WebSocket process saturates CPU/memory/FD limits (`ulimit` + JSON serialization `100k * payload` per ball) and MongoDB read queries if 100k reconnecting clients hit `Ball.find` simultaneously after a blip.
+   - *First bottleneck*: A single Node.js WebSocket process saturates CPU/memory/FD limits (`ulimit` + JSON serialization `100k * payload` per ball) and MongoDB read queries if 100k reconnecting clients hit `MatchBalls` simultaneously after a blip.
    - *Mitigation*: Horizontal WebSocket edge nodes behind L4/L7 load balancing using Redis pub/sub (already implemented in `server/src/realtime/pubsub.js`), pre-serialized broadcast buffers (serialize each ball JSON string once per room instead of per socket), Redis sorted-set caching of recent balls (`seq -> JSON`) to absorb reconnect storms off MongoDB, and CDN/edge caching for `GET /api/matches`.

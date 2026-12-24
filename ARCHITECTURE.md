@@ -76,6 +76,7 @@ erDiagram
 - **`MatchBalls` (`server/src/models/MatchBalls.js`)**: Stores one document per `(matchId, edition)` with `summary.runsBreakdown` (`dot`, `one`, `two`, `three`, `four`, `six`, `extra`, `wicket`) and an ordered `balls` array (capped via `$slice: -500`), preserving completed editions alongside active matches.
 - **`Prediction` (`server/src/models/Prediction.js`)**: Enforces one prediction per fan per over via unique compound index `{ matchId: 1, edition: 1, userId: 1, innings: 1, over: 1 }`.
 - **`Retention` (`server/src/services/retention.js`)**: Runs a sliding `2h–3h` cleanup window (`RETENTION_MAX_HOURS=3`, `RETENTION_KEEP_HOURS=2`) so once archived history reaches 3 hours old, completed records older than 2 hours are pruned while preserving active live matches.
+- **`Tournament Schedule` (`server/src/services/teams.js`)**: Cycles the `demo` match through 28 unique pairings across 8 international teams (`IND`, `AUS`, `ENG`, `SA`, `NZ`, `PAK`, `SL`, `WI`) with `10:00` (`20` overs at `2.5s`/ball) per match.
 
 ## 3. Ball Delivery & Non-Blocking AI Pipeline
 
