@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { BarChart3, ClipboardList, Flame, Radio, Sparkles, Trophy, Zap } from 'lucide-react';
+import { BarChart3, ClipboardList, Clock, Flame, Radio, Sparkles, Trophy, Zap } from 'lucide-react';
 import { OverChart } from './OverChart.jsx';
+import { useCountdown } from '../hooks/useCountdown.js';
 
 function BallPill({ ball }) {
   let cls = 'pill-dot';
@@ -57,6 +58,12 @@ export function Scoreboard({
   const setView = onViewChange || setInternalView;
   const [scorecardInn, setScorecardInn] = useState(1);
 
+  const { formatted: nextMatchCountdown } = useCountdown(
+    match?.nextMatchEtaMs,
+    `${match?.edition}-${match?.nextSeq}-${match?.status}`,
+    Boolean(match?.simulatorRunning || match?.status === 'completed')
+  );
+
   if (loading && !match) {
     return (
       <section className="card scoreboard skeleton-box" aria-label="Loading scoreboard">
@@ -106,7 +113,15 @@ export function Scoreboard({
             )}
           </span>
           <span className="format-chip">{match.format}</span>
-          <span className="format-chip">Match #{match.edition || 1}</span>
+          <span className="format-chip">
+            Match #{match.edition || 1}
+            {match.id === 'demo' ? ` · ${(((match.edition || 1) - 1) % 28) + 1}/28` : ''}
+          </span>
+          {match.id === 'demo' && (
+            <span className="format-chip countdown-chip tabular" title="Countdown to next match">
+              <Clock size={12} /> Next Match: {nextMatchCountdown}
+            </span>
+          )}
           <span className="venue-text">{match.venue}</span>
         </div>
 

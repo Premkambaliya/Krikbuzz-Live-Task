@@ -1,10 +1,17 @@
 import React, { useState } from 'react';
-import { Pause, Play, RotateCcw, Shield, Zap } from 'lucide-react';
+import { Clock, RotateCcw, Shield, Zap } from 'lucide-react';
 import { apiRequest } from '../utils/api.js';
+import { useCountdown } from '../hooks/useCountdown.js';
 
 export function AdminControls({ match, token, onUpdated }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+
+  const { formatted: countdown } = useCountdown(
+    match?.nextMatchEtaMs,
+    `${match?.edition}-${match?.nextSeq}-${match?.status}`,
+    Boolean(match?.simulatorRunning || match?.status === 'completed')
+  );
 
   const trigger = async (body, label) => {
     setBusy(true);
@@ -29,38 +36,19 @@ export function AdminControls({ match, token, onUpdated }) {
       <div className="panel-header">
         <div className="panel-title">
           <Shield size={16} className="icon-gold" />
-          <h2>Admin Match Simulator</h2>
+          <h2>Admin Match Controls</h2>
         </div>
-        <span className="count-chip">
-          Loop: {match?.simulatorRunning ? 'Running' : 'Paused'}
+        <span className="count-chip tabular">
+          <Clock size={12} /> Next Match in {countdown}
         </span>
       </div>
 
       <div className="admin-btn-grid">
-        <button
-          type="button"
-          className="btn secondary"
-          disabled={busy}
-          onClick={() =>
-            trigger(
-              { action: match?.simulatorRunning ? 'stop' : 'start' },
-              match?.simulatorRunning
-                ? 'Auto-simulator paused'
-                : match?.status === 'completed'
-                ? 'Started a brand new match!'
-                : 'Auto-simulator started'
-            )
-          }
-        >
-          {match?.simulatorRunning ? <Pause size={14} /> : <Play size={14} />}
-          <span>
-            {match?.simulatorRunning
-              ? 'Pause Loop'
-              : match?.status === 'completed'
-              ? 'Start New Match'
-              : 'Start Loop'}
-          </span>
-        </button>
+        <div className="countdown-tile" aria-live="polite">
+          <Clock size={14} className="icon-accent" />
+          <span>Next Match</span>
+          <strong className="tabular">{countdown}</strong>
+        </div>
 
         <button
           type="button"
@@ -105,10 +93,10 @@ export function AdminControls({ match, token, onUpdated }) {
           type="button"
           className="btn secondary"
           disabled={busy}
-          onClick={() => trigger({ action: 'reset' }, 'Reset match to new edition')}
+          onClick={() => trigger({ action: 'reset' }, 'Started a new match edition')}
         >
           <RotateCcw size={14} />
-          <span>Reset Match</span>
+          <span>New Match</span>
         </button>
       </div>
 
