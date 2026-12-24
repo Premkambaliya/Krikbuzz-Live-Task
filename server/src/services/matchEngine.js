@@ -18,6 +18,7 @@ import {
   generateBallCommentary,
   generateInningsSummary,
 } from './aiService.js';
+import { TEAMS, getFixtureForEdition } from './teams.js';
 
 const matchLocks = new Map();
 
@@ -36,42 +37,8 @@ function withMatchLock(matchId, fn) {
 }
 
 export const DEFAULT_TEAMS = {
-  home: {
-    name: 'India Legends',
-    shortName: 'IND',
-    color: '#2563eb',
-    players: [
-      'Rohit Sharma',
-      'Yashasvi Jaiswal',
-      'Virat Kohli',
-      'Suryakumar Yadav',
-      'Rishabh Pant',
-      'Hardik Pandya',
-      'Ravindra Jadeja',
-      'Axar Patel',
-      'Kuldeep Yadav',
-      'Jasprit Bumrah',
-      'Arshdeep Singh',
-    ],
-  },
-  away: {
-    name: 'Australia Strikers',
-    shortName: 'AUS',
-    color: '#eab308',
-    players: [
-      'Travis Head',
-      'Mitchell Marsh',
-      'Steve Smith',
-      'Glenn Maxwell',
-      'Marcus Stoinis',
-      'Tim David',
-      'Josh Inglis',
-      'Pat Cummins',
-      'Mitchell Starc',
-      'Adam Zampa',
-      'Josh Hazlewood',
-    ],
-  },
+  home: TEAMS[0],
+  away: TEAMS[1],
 };
 
 function createInitialInnings(inningsNumber, battingTeam, bowlingTeam) {
@@ -174,12 +141,19 @@ export async function migrateLegacyBallsIfNeeded() {
 export async function ensureDemoMatch() {
   await migrateLegacyBallsIfNeeded();
   let match = await Match.findById('demo');
-  if (match) return match;
+  if (match) {
+    if (env.demoSimulatorEnabled && env.demoAutoLoop && !match.simulatorRunning) {
+      match.simulatorRunning = true;
+      await match.save();
+    }
+    return match;
+  }
 
+  const fixture = getFixtureForEdition(1);
   match = await Match.create({
     _id: 'demo',
-    title: 'India Legends vs Australia Strikers',
-    venue: 'Wankhede Stadium, Mumbai',
+    title: fixture.title,
+    venue: fixture.venue,
     format: `T${env.demoOversPerInnings}`,
     oversPerInnings: env.demoOversPerInnings,
     status: 'live',
@@ -189,10 +163,10 @@ export async function ensureDemoMatch() {
     target: null,
     result: '',
     simulatorRunning: env.demoSimulatorEnabled,
-    teams: DEFAULT_TEAMS,
+    teams: { home: fixture.home, away: fixture.away },
     innings: [
-      createInitialInnings(1, DEFAULT_TEAMS.home, DEFAULT_TEAMS.away),
-      createInitialInnings(2, DEFAULT_TEAMS.away, DEFAULT_TEAMS.home),
+      createInitialInnings(1, fixture.home, fixture.away),
+      createInitialInnings(2, fixture.away, fixture.home),
     ],
   });
   return match;
@@ -286,6 +260,15 @@ export async function resetMatchForNewEdition(matchId, { preserveSeq = true } = 
     match.currentInnings = 1;
     match.target = null;
     match.result = '';
+    if (matchId === 'demo') {
+      const fixture = getFixtureForEdition(nextEdition);
+      match.oversPerInnings = env.demoOversPerInnings;
+      match.format = `T${env.demoOversPerInnings}`;
+      match.simulatorRunning = env.demoSimulatorEnabled;
+      match.teams = { home: fixture.home, away: fixture.away };
+      match.title = fixture.title;
+      match.venue = fixture.venue;
+    }
     match.innings = [
       createInitialInnings(1, match.teams.home, match.teams.away),
       createInitialInnings(2, match.teams.away, match.teams.home),
@@ -371,6 +354,25 @@ export async function formatMatchView(match) {
   const currentInningsView =
     inningsViews.find((i) => i.inningsNumber === match.currentInnings) || inningsViews[0] || null;
 
+  const intervalMs = Math.max(500, Math.min(2800, env.demoBallIntervalMs || 2500));
+  const maxBallsPerInnings = (match.oversPerInnings || 10) * 6;
+  const inn1Balls = match.innings?.[0]?.legalBalls || 0;
+  const inn2Balls = match.innings?.[1]?.legalBalls || 0;
+
+  let remainingLegalBalls = 0;
+  if (match.status !== 'completed') {
+    remainingLegalBalls =
+      match.currentInnings === 1
+        ? Math.max(0, maxBallsPerInnings - inn1Balls) + maxBallsPerInnings
+        : Math.max(0, maxBallsPerInnings - inn2Balls);
+  }
+  const nextMatchEtaMs =
+    match.status === 'completed'
+      ? env.demoAutoLoop
+        ? 5000
+        : 0
+      : remainingLegalBalls * intervalMs;
+
   return {
     id: match._id,
     _id: match._id,
@@ -385,6 +387,8 @@ export async function formatMatchView(match) {
     target: match.target,
     result: match.result,
     simulatorRunning: match.simulatorRunning,
+    ballIntervalMs: intervalMs,
+    nextMatchEtaMs,
     teams: match.teams,
     currentScorecard: currentInningsView,
     innings: inningsViews,
@@ -504,6 +508,15 @@ export async function recordBall(matchId, input = {}, { autoLoopOnComplete = fal
         match.currentInnings = 1;
         match.target = null;
         match.result = '';
+        if (matchId === 'demo') {
+          const fixture = getFixtureForEdition(match.edition);
+          match.oversPerInnings = env.demoOversPerInnings;
+          match.format = `T${env.demoOversPerInnings}`;
+          match.simulatorRunning = env.demoSimulatorEnabled;
+          match.teams = { home: fixture.home, away: fixture.away };
+          match.title = fixture.title;
+          match.venue = fixture.venue;
+        }
         match.innings = [
           createInitialInnings(1, match.teams.home, match.teams.away),
           createInitialInnings(2, match.teams.away, match.teams.home),

@@ -17,7 +17,7 @@ flowchart LR
 - **Frontend**: React 18 + Vite PWA (`client/`) with Service Worker offline scorecard caching, Web Notifications for wickets, and Web Speech API voice "Ask the Match".
 - **Backend**: Node.js + Express + `ws` native WebSockets (`server/`).
 - **Database**: MongoDB (`mongoose`), with automatic `mongodb-memory-server` fallback for zero-config local/test runs when `ALLOW_MEMORY_DB_FALLBACK=true` and a sliding 2h–3h retention window (`RETENTION_MAX_HOURS=3`, `RETENTION_KEEP_HOURS=2`) that prunes expired history while keeping active matches intact.
-- **Simulator**: Always-live `demo` match (`DEMO_OVERS_PER_INNINGS=18`, `DEMO_BALL_INTERVAL_MS=2500`, ~10 min per match) looping continuously when `DEMO_AUTO_LOOP=true`.
+- **Simulator**: Always-live `demo` match (`DEMO_OVERS_PER_INNINGS=20`, `DEMO_BALL_INTERVAL_MS=2500`, 10:00 per match) cycling through an 8-team, 28-fixture round-robin schedule (`IND`, `AUS`, `ENG`, `SA`, `NZ`, `PAK`, `SL`, `WI`) when `DEMO_AUTO_LOOP=true`.
 - **Scaling**: Redis pub/sub (`ioredis`) across multiple Node.js API instances (`REDIS_URL` + `INSTANCE_ID`), with local `EventEmitter` fallback when `REDIS_URL` is unset.
 - **AI**: Multi-provider LLM client (Gemini, Groq, OpenRouter, OpenAI) with strict anti-hallucination guardrails and deterministic grounded fallback when no API key is configured.
 

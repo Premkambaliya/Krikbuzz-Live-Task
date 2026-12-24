@@ -28,15 +28,15 @@ export async function pruneExpiredMatchData({
     Match.findOne({ 'archiveOf.matchId': { $ne: null } }, { createdAt: 1 })
       .sort({ createdAt: 1 })
       .lean(),
-    MatchBalls.findOne({ status: 'completed' }, { createdAt: 1, updatedAt: 1 })
-      .sort({ createdAt: 1 })
+    MatchBalls.findOne({ status: 'completed' }, { updatedAt: 1 })
+      .sort({ updatedAt: 1 })
       .lean(),
     ChatMessage.findOne({}, { createdAt: 1 }).sort({ createdAt: 1 }).lean(),
   ]);
 
   const timestamps = [
     oldestArchive?.createdAt?.getTime(),
-    oldestBalls?.createdAt?.getTime(),
+    oldestBalls?.updatedAt?.getTime(),
     oldestChat?.createdAt?.getTime(),
   ].filter((t) => Number.isFinite(t));
 

@@ -13,6 +13,11 @@ import {
   moderateChatMessage,
 } from '../src/services/aiService.js';
 import { computeSummaryFromBalls } from '../src/models/MatchBalls.js';
+import {
+  TEAMS,
+  TOURNAMENT_SCHEDULE,
+  getFixtureForEdition,
+} from '../src/services/teams.js';
 
 test('scorecard overs and run rate calculations', () => {
   assert.equal(formatOvers(0), '0.0');
@@ -189,4 +194,22 @@ test('MatchBalls summary computes run distribution across dots, runs, extras, an
   assert.equal(summary.runsBreakdown.six, 1);
   assert.equal(summary.runsBreakdown.extra, 1);
   assert.equal(summary.runsBreakdown.wicket, 1);
+});
+
+test('8-team round-robin schedule has 28 unique distinct matchups and wraps cleanly', () => {
+  assert.equal(TEAMS.length, 8);
+  assert.equal(TOURNAMENT_SCHEDULE.length, 28);
+
+  const pairKeys = new Set();
+  for (const f of TOURNAMENT_SCHEDULE) {
+    assert.notEqual(f.home.shortName, f.away.shortName, 'Same team cannot play itself');
+    const key = [f.home.shortName, f.away.shortName].sort().join('-vs-');
+    pairKeys.add(key);
+  }
+  assert.equal(pairKeys.size, 28, 'All 28 pairings must be unique');
+
+  const first = getFixtureForEdition(1);
+  const wrapped = getFixtureForEdition(29);
+  assert.equal(wrapped.home.shortName, first.home.shortName);
+  assert.equal(wrapped.away.shortName, first.away.shortName);
 });

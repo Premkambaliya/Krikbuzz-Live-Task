@@ -30,7 +30,7 @@ export async function startServer({
   const actualPort = typeof address === 'object' && address ? address.port : port;
   console.log(`[server] Krikbuzz Live listening on http://localhost:${actualPort}`);
 
-  if (enableSimulator && demoMatch.simulatorRunning) {
+  if (enableSimulator && (demoMatch.simulatorRunning || env.demoAutoLoop)) {
     demoSimulator.start();
   }
 

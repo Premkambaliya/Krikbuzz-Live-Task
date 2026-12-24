@@ -74,6 +74,14 @@ class DemoSimulator {
     if (this.isTicking) return;
     this.isTicking = true;
     try {
+      const nowMs = Date.now();
+      if (nowMs - this.lastRetentionCheckAt >= 60_000) {
+        this.lastRetentionCheckAt = nowMs;
+        pruneExpiredMatchData().catch((err) => {
+          console.error('[retention] Cleanup error:', err.message);
+        });
+      }
+
       const match = await ensureDemoMatch();
       if (!match.simulatorRunning) return;
 
@@ -93,15 +101,6 @@ class DemoSimulator {
 
       const delivery = generateRealisticDelivery();
       await recordBall('demo', delivery, { autoLoopOnComplete: env.demoAutoLoop });
-
-      // Check sliding 2h-3h data retention every 60 seconds
-      const nowMs = Date.now();
-      if (nowMs - this.lastRetentionCheckAt >= 60_000) {
-        this.lastRetentionCheckAt = nowMs;
-        pruneExpiredMatchData().catch((err) => {
-          console.error('[retention] Cleanup error:', err.message);
-        });
-      }
     } finally {
       this.isTicking = false;
     }
