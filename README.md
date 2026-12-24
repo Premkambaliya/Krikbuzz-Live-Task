@@ -24,7 +24,9 @@ flowchart LR
 - **Scaling**: Redis pub/sub (`ioredis`) across multiple Node.js API instances (`REDIS_URL` + `INSTANCE_ID`), with local `EventEmitter` fallback when `REDIS_URL` is unset.
 - **AI**: Multi-provider LLM client (Gemini, Groq, OpenRouter, OpenAI) with strict anti-hallucination guardrails and deterministic grounded fallback when no API key is configured.
 
-## Quick Start
+## Setup & Quick Start
+
+**Prerequisites:** Node.js 18+ (tested on Node 24) and MongoDB (local or Atlas; falls back to `mongodb-memory-server` when `ALLOW_MEMORY_DB_FALLBACK=true`).
 
 1. **Install dependencies**:
    ```bash
@@ -33,21 +35,16 @@ flowchart LR
    npm --prefix client install
    ```
 
-2. **Configure environment**:
-   Copy `.env.example` to `.env` and customize `MONGODB_URI`, `JWT_SECRET`, and optionally `GEMINI_API_KEY` / `GROQ_API_KEY` / `REDIS_URL`.
+2. **Configure environment ([.env.example](./.env.example))**:
+   Copy `.env.example` to `.env` and fill in your values:
+   - Required for production: `MONGODB_URI`, `JWT_SECRET`, `ALLOW_MEMORY_DB_FALLBACK=false`
+   - Optional AI & scaling: `GEMINI_API_KEY` (or `GROQ_API_KEY` / `OPENAI_API_KEY` / `OPENROUTER_API_KEY`), `REDIS_URL`
+   - Simulator & retention: `DEMO_OVERS_PER_INNINGS=20`, `DEMO_BALL_INTERVAL_MS=2500`, `RETENTION_MAX_HOURS=3`, `RETENTION_KEEP_HOURS=2`
 
 3. **Run in development** (starts API on `:4000` and React UI on `:5173`):
    ```bash
    npm run dev
    ```
-   Seeded admin credentials (auto-created on boot):
-   - Email: `admin@krikbuzz.live`
-   - Password: `Admin@123`
-
-   Test fan login:
-   - Sign up via UI (**Sign in → Sign up**) or `POST /api/auth/signup` with `{ "email": "fan@krikbuzz.live", "password": "Fan@123", "name": "Test Fan" }` (public signup always enforces `role: "fan"`).
-
-   Environment template: see [.env.example](./.env.example).
 
 4. **Run production build**:
    ```bash
@@ -61,6 +58,13 @@ flowchart LR
    PORT=4000 INSTANCE_ID=api-1 DEMO_SIMULATOR_ENABLED=true REDIS_URL=redis://127.0.0.1:6379 npm start
    PORT=4001 INSTANCE_ID=api-2 DEMO_SIMULATOR_ENABLED=false REDIS_URL=redis://127.0.0.1:6379 npm start
    ```
+
+## Test Logins
+
+| Role | Email | Password | How It's Provisioned |
+|---|---|---|---|
+| `admin` | `admin@krikbuzz.live` (or `ADMIN_EMAIL`) | `Admin@123` (or `ADMIN_PASSWORD`) | Auto-seeded on server startup (UI has a **Use seeded admin** button) |
+| `fan` | `fan@krikbuzz.live` (any email) | `Fan@123` (min 6 chars) | Sign up via UI (**Sign in → Sign up**) or `POST /api/auth/signup` (`role: "fan"` enforced server-side) |
 
 ## Running Tests
 
@@ -102,8 +106,12 @@ npm run test:realtime
 
 ## AI Usage Log
 
-- **Development Assistance:** Used AI coding tools to scaffold boilerplate Express routes, Mongoose models, React components, Mermaid architecture diagrams, and automated test cases, reviewing and adjusting every module (including fixing moderation word-boundary matching, rate-limit ordering after `422`, `MatchBalls` multi-edition indexing, and updating the Gemini model to `gemini-flash-lite-latest` after verifying live API responses).
-- **Runtime AI Design:** Gemini (`GEMINI_API_KEY`) powers per-ball commentary, secondary chat moderation, innings summaries, and "Ask the Match", paired with deterministic regex moderation, out-of-scope topic guardrails (`UNANSWERABLE_TOPIC_RE`), and a DB-computed fallback engine so no stats are invented and live ball delivery is never blocked.
+- **Where AI Helped:** Used AI coding assistants to scaffold initial Express routes, Mongoose schemas, React components, Mermaid diagrams, and unit/contract/realtime test suites.
+- **Where We Checked & Fixed:**
+  - Caught and fixed `\b` word-boundary regex bugs in chat moderation (`fucking` bypassed initial pattern) and moved rate-limit recording after `422` moderation so blocked messages don't eat valid user quota.
+  - Replaced deprecated `gemini-2.0-flash` with `gemini-flash-lite-latest` + model fallback after live API `404`/`503` checks.
+  - Consolidated `balls` into per-edition `MatchBalls` documents and fixed index upgrades + `2h–3h` retention timestamp alignment.
+- **Where AI Was Intentionally Not Used:** Scorecard math (`legalBalls`, overs, run rate), WebSocket sequencing/replay (`wsHub.js`), prediction over-locking & `10`/`3` scoring, rate limiting, and `buildMatchFacts()` aggregations are 100% deterministic server code—and runtime LLM commentary/Q&A never blocks the live feed or invents unstored stats.
 
 ## Architecture & Walkthrough Notes
 
